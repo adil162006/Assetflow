@@ -13,6 +13,14 @@ export default async function AssetManagerLayout({ children }: { children: React
   return (
     <AppShell role="Asset Manager" organizationName={organization?.name ?? "Organization"} userName={user.name ?? "User"} links={[
       { label: "Overview", href: "/asset-manager" },
+      { label: "Assets", href: "/asset-manager/assets" },
+      { label: "Allocations", href: "/asset-manager/allocations" },
+      { label: "Transfers", href: "/asset-manager/transfers" },
+      { label: "Returns", href: "/asset-manager/returns" },
+      { label: "Maintenance", href: "/asset-manager/maintenance" },
+      { label: "Audits", href: "/asset-manager/audits" },
+      { label: "Notifications", href: "/asset-manager/notifications" },
+      { label: "Activity", href: "/asset-manager/activity" },
     ]}>
       {children}
     </AppShell>

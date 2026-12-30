@@ -3,12 +3,15 @@ import { ActivityLog } from "@/models/ActivityLog";
 
 type CreateActivityLogInput = {
   organizationId: mongoose.Types.ObjectId | string;
+  assetId?: mongoose.Types.ObjectId | string | null;
   actorId: mongoose.Types.ObjectId | string;
   actorMembershipId?: mongoose.Types.ObjectId | string | null;
   action: string;
   entityType: string;
   entityId?: mongoose.Types.ObjectId | string | null;
   description: string;
+  previousState?: unknown;
+  newState?: unknown;
   metadata?: Record<string, unknown>;
 };
 
@@ -16,11 +19,14 @@ export async function createActivityLog(input: CreateActivityLogInput) {
   return ActivityLog.create({
     ...input,
     organizationId: new mongoose.Types.ObjectId(input.organizationId.toString()),
+    assetId: input.assetId ? new mongoose.Types.ObjectId(input.assetId.toString()) : undefined,
     actorId: new mongoose.Types.ObjectId(input.actorId.toString()),
     actorMembershipId: input.actorMembershipId
       ? new mongoose.Types.ObjectId(input.actorMembershipId.toString())
       : undefined,
     entityId: input.entityId ? new mongoose.Types.ObjectId(input.entityId.toString()) : undefined,
+    previousState: input.previousState,
+    newState: input.newState,
   });
 }
 
