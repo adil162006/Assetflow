@@ -1,0 +1,45 @@
+export const adminDashboardMockData = {
+  kpis: {
+    totalEmployees: 120,
+    activeEmployees: 112,
+    totalDepartments: 8,
+    totalAssetCategories: 6,
+    activeAudits: 2,
+    pendingAudits: 1,
+    totalAssets: 450,
+    availableAssets: 180,
+    allocatedAssets: 220,
+    maintenanceAssets: 20,
+  },
+  departmentDistribution: [
+    { department: "Operations", employees: 24, assets: 38, allocated: 31 },
+    { department: "Engineering", employees: 18, assets: 52, allocated: 47 },
+    { department: "Finance", employees: 12, assets: 19, allocated: 15 },
+    { department: "People", employees: 9, assets: 14, allocated: 11 },
+    { department: "Sales", employees: 21, assets: 27, allocated: 22 },
+  ],
+  assetCategoryDistribution: [
+    { category: "Electronics", assets: 160 },
+    { category: "Furniture", assets: 120 },
+    { category: "Vehicles", assets: 48 },
+    { category: "Facilities", assets: 72 },
+  ],
+  assetStatusDistribution: [
+    { status: "Available", assets: 180 },
+    { status: "Allocated", assets: 220 },
+    { status: "Maintenance", assets: 20 },
+    { status: "Retired", assets: 30 },
+  ],
+  auditStatusDistribution: [
+    { status: "Draft", audits: 2 },
+    { status: "Scheduled", audits: 3 },
+    { status: "In progress", audits: 2 },
+    { status: "Completed", audits: 5 },
+  ],
+  recentActivities: [
+    { activity: "Category created", count: 4 },
+    { activity: "Employee added", count: 12 },
+    { activity: "Department updated", count: 6 },
+    { activity: "Audit scheduled", count: 3 },
+  ],
+};
