@@ -7,6 +7,7 @@ import { Asset } from "@/models/Asset";
 import { AssetAllocation } from "@/models/AssetAllocation";
 import { AssetAllocationRequest } from "@/models/AssetAllocationRequest";
 import { AssetTransferRequest } from "@/models/AssetTransferRequest";
+import { ResourceBooking } from "@/models/ResourceBooking";
 import { MaintenanceRequest, type MaintenanceRequestDocument } from "@/models/MaintenanceRequest";
 import { Membership } from "@/models/Membership";
 import { createActivityLog } from "@/services/activity-log.service";
@@ -69,6 +70,10 @@ export async function requestDepartmentAssetAllocation(formData: FormData) {
     const expected = String(formData.get("expectedReturnDate") ?? "");
     const expectedReturnDate = expected ? new Date(`${expected}T00:00:00`) : null;
     if (expected && (!expectedReturnDate || Number.isNaN(expectedReturnDate.getTime()))) throw new Error("Invalid expected return date");
+    if (expectedReturnDate && expectedReturnDate <= new Date()) throw new Error("Expected return date must be in the future");
+    if (reason.length > 1000) throw new Error("Request reason must be under 1,000 characters");
+    const duplicate = await AssetAllocationRequest.exists({ organizationId: membership.organizationId, requestedBy: membership._id, assetId: asset._id, status: { $in: ["Pending", "Department Head Approved", "Asset Manager Approved"] } });
+    if (duplicate) throw new Error("You already have an active request for this asset");
     const request = await AssetAllocationRequest.create({ organizationId: membership.organizationId, departmentId: membership.departmentId, assetId: asset._id, requestedBy: membership._id, reason, expectedReturnDate, status: "Pending" });
     await createActivityLog({ organizationId: membership.organizationId, actorId: user.id, actorMembershipId: membership._id, assetId: asset._id, action: "ALLOCATION_REQUESTED", entityType: "AssetAllocationRequest", entityId: request._id, description: "Requested a department asset allocation.", newState: { status: "Pending" } });
     feedback("/employee", { success: "Allocation request submitted to your Department Head" });
@@ -87,6 +92,7 @@ export async function createTransferRequest(formData: FormData) {
       _id: new mongoose.Types.ObjectId(assetId),
       organizationId: membership.organizationId,
       status: "Allocated",
+      assignedTo: membership._id,
     }).lean() as {
       _id: mongoose.Types.ObjectId;
       assetTag: string;
@@ -94,7 +100,7 @@ export async function createTransferRequest(formData: FormData) {
       departmentId: mongoose.Types.ObjectId | null;
     } | null;
     if (!asset) throw new Error("Allocated asset not found");
-    if (!canRequestAssetTransfer({
+    if (asset.assignedTo?.toString() !== membership._id.toString() || !canRequestAssetTransfer({
       role: membership.role,
       requesterMembershipId: membership._id.toString(),
       requesterDepartmentId: membership.departmentId?.toString() ?? null,
@@ -106,10 +112,12 @@ export async function createTransferRequest(formData: FormData) {
       organizationId: membership.organizationId,
       status: "ACTIVE",
     }).lean();
-    if (!requestedTo) throw new Error("Recipient is not active in this organization");
+    if (!requestedTo || requestedTo.departmentId?.toString() !== membership.departmentId?.toString()) throw new Error("Recipient must be an active member of your department");
     if (requestedTo._id.toString() === asset.assignedTo?.toString()) throw new Error("Asset is already held by the requested recipient");
     const reason = String(formData.get("reason") ?? "").trim();
-    if (!reason) throw new Error("Transfer reason is required");
+    const requestRemarks = String(formData.get("remarks") ?? "").trim();
+    if (!reason || reason.length > 1000) throw new Error("Transfer reason is required and must be under 1,000 characters");
+    if (requestRemarks.length > 1000) throw new Error("Transfer remarks must be under 1,000 characters");
     const transfer = await AssetTransferRequest.create({
       organizationId: membership.organizationId,
       assetId: asset._id,
@@ -119,6 +127,7 @@ export async function createTransferRequest(formData: FormData) {
       fromDepartmentId: asset.departmentId ?? null,
       toDepartmentId: requestedTo.departmentId ?? null,
       reason,
+      requestRemarks,
       status: "Pending",
     });
     await createActivityLog({
@@ -157,16 +166,14 @@ export async function requestAssetReturn(formData: FormData) {
       organizationId: membership.organizationId,
       status: { $in: ["Active", "Overdue"] },
       returnRequestStatus: "None",
-      $or: [
-        { employeeId: membership._id },
-        ...(membership.departmentId ? [{ departmentId: membership.departmentId }] : []),
-      ],
+      employeeId: membership._id,
     });
     if (!allocation) throw new Error("Active allocation not found");
-    allocation.returnRequestStatus = "Pending";
-    allocation.returnRequestedAt = new Date();
-    allocation.returnRequestedBy = new mongoose.Types.ObjectId(user.id);
-    await allocation.save();
+    const reason = String(formData.get("reason") ?? "").trim();
+    const remarks = String(formData.get("remarks") ?? "").trim();
+    if (!reason || reason.length > 500) throw new Error("Return reason is required (up to 500 characters)");
+    const updated = await AssetAllocation.findOneAndUpdate({ _id: allocation._id, organizationId: membership.organizationId, employeeId: membership._id, status: { $in: ["Active", "Overdue"] }, returnRequestStatus: "None" }, { $set: { returnRequestStatus: "Pending", returnRequestedAt: new Date(), returnRequestedBy: new mongoose.Types.ObjectId(user.id), returnRequestReason: reason, returnRequestRemarks: remarks } }, { new: true });
+    if (!updated) throw new Error("Return request already exists or allocation is no longer active");
     await createActivityLog({
       organizationId: membership.organizationId,
       assetId: allocation.assetId,
@@ -174,7 +181,7 @@ export async function requestAssetReturn(formData: FormData) {
       actorMembershipId: membership._id,
       action: "RETURN_REQUESTED",
       entityType: "AssetAllocation",
-      entityId: allocation._id,
+      entityId: updated._id,
       description: "Requested asset return approval.",
       newState: { returnRequestStatus: "Pending" },
     });
@@ -203,8 +210,12 @@ export async function createMaintenanceRequest(formData: FormData) {
     const asset = await Asset.findOne({
       _id: new mongoose.Types.ObjectId(assetId),
       organizationId: membership.organizationId,
+      assignedTo: membership._id,
+      status: "Allocated",
     }).lean();
     if (!asset) throw new Error("Asset not found");
+    const allocation = await AssetAllocation.exists({ organizationId: membership.organizationId, assetId: asset._id, employeeId: membership._id, status: { $in: ["Active", "Overdue"] } });
+    if (!allocation) throw new Error("Asset is not currently allocated to you");
     const issueDescription = String(formData.get("issueDescription") ?? "").trim();
     if (!issueDescription) throw new Error("Issue description is required");
     const priority = String(formData.get("priority") ?? "Medium") as "Low" | "Medium" | "High" | "Critical";
@@ -252,6 +263,7 @@ type AttachmentMetadataInput = {
   format: string;
   bytes: number;
   resourceType: CloudinaryResourceType;
+  kind: "images" | "documents";
   originalFilename?: string;
 };
 
@@ -282,11 +294,12 @@ export async function attachMaintenanceAttachments(formData: FormData) {
     for (const item of parsed) {
       if (
         !item.publicId ||
+        !["images", "documents"].includes(item.kind) ||
         !isPublicIdInAssetFolder(
           item.publicId,
           membership.organizationId.toString(),
           assetId,
-          "documents"
+          item.kind
         )
       ) {
         throw new Error("Attachment is outside the authorized asset folder");
@@ -327,4 +340,81 @@ export async function attachMaintenanceAttachments(formData: FormData) {
       error: error instanceof Error ? error.message : "Unable to attach files",
     };
   }
+}
+
+function parseBookingDate(value: string) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) throw new Error("Enter a valid booking date and time");
+  return date;
+}
+
+export async function createEmployeeBooking(formData: FormData) {
+  const { user, membership } = await requireEmployeeActor();
+  try {
+    const resourceId = String(formData.get("resourceId") ?? "");
+    if (!mongoose.isValidObjectId(resourceId)) throw new Error("Select a shared resource");
+    const resource = await Asset.findOne({ _id: resourceId, organizationId: membership.organizationId, isSharedBookable: true, status: { $nin: ["Retired", "Disposed", "Lost", "Under Maintenance"] } }).lean();
+    if (!resource) throw new Error("Bookable resource not found or unavailable");
+    const startAt = parseBookingDate(String(formData.get("startAt") ?? ""));
+    const endAt = parseBookingDate(String(formData.get("endAt") ?? ""));
+    if (startAt < new Date() || startAt >= endAt) throw new Error("Choose a future time range with start before end");
+    const purpose = String(formData.get("purpose") ?? "").trim();
+    if (!purpose || purpose.length > 200) throw new Error("Purpose is required and must be under 200 characters");
+    if (!membership.departmentId && !resource.departmentId) throw new Error("An organization department is required to record this booking");
+    const bookingId = new mongoose.Types.ObjectId();
+    const reserved = await Asset.updateOne({ _id: resource._id, organizationId: membership.organizationId, isSharedBookable: true, $nor: [{ bookingWindows: { $elemMatch: { status: "Active", startAt: { $lt: endAt }, endAt: { $gt: startAt } } } }] }, { $push: { bookingWindows: { bookingId, startAt, endAt, status: "Active" } } });
+    if (reserved.modifiedCount !== 1) throw new Error("That resource was booked by another request. Choose another time.");
+    try {
+      await ResourceBooking.create({ _id: bookingId, organizationId: membership.organizationId, resourceId: resource._id, departmentId: membership.departmentId ?? resource.departmentId!, bookedBy: membership._id, startAt, endAt, purpose, details: String(formData.get("details") ?? "").trim(), status: "Upcoming" });
+    } catch (error) {
+      await Asset.updateOne({ _id: resource._id, organizationId: membership.organizationId }, { $pull: { bookingWindows: { bookingId } } });
+      throw error;
+    }
+    await createActivityLog({ organizationId: membership.organizationId, actorId: user.id, actorMembershipId: membership._id, assetId: resource._id, action: "RESOURCE_BOOKED", entityType: "ResourceBooking", entityId: bookingId, description: `Booked shared resource ${resource.assetTag}.`, newState: { status: "Upcoming", startAt, endAt } });
+    feedback("/employee/bookings", { success: "Resource booked" });
+  } catch (error) { if (isNextRedirect(error)) throw error; feedback("/employee/bookings", { error: error instanceof Error ? error.message : "Unable to create booking" }); }
+}
+
+export async function rescheduleEmployeeBooking(formData: FormData) {
+  const { membership } = await requireEmployeeActor();
+  const id = String(formData.get("bookingId") ?? "");
+  if (!mongoose.isValidObjectId(id)) feedback("/employee/bookings", { error: "Invalid booking" });
+  try {
+    const booking = await ResourceBooking.findOne({ _id: id, organizationId: membership.organizationId, bookedBy: membership._id, status: "Upcoming", startAt: { $gt: new Date() } });
+    if (!booking) throw new Error("Booking cannot be rescheduled");
+    const startAt = parseBookingDate(String(formData.get("startAt") ?? ""));
+    const endAt = parseBookingDate(String(formData.get("endAt") ?? ""));
+    if (startAt < new Date() || startAt >= endAt) throw new Error("Choose a future time range with start before end");
+    const resource = await Asset.findOneAndUpdate(
+      {
+        _id: booking.resourceId,
+        organizationId: membership.organizationId,
+        $and: [
+          { bookingWindows: { $elemMatch: { bookingId: booking._id, status: "Active" } } },
+          { bookingWindows: { $not: { $elemMatch: { bookingId: { $ne: booking._id }, status: "Active", startAt: { $lt: endAt }, endAt: { $gt: startAt } } } } },
+        ],
+      },
+      { $set: { "bookingWindows.$[slot].startAt": startAt, "bookingWindows.$[slot].endAt": endAt } },
+      { arrayFilters: [{ "slot.bookingId": booking._id, "slot.status": "Active" }] }
+    );
+    if (!resource) throw new Error("That resource is already booked or its reservation is unavailable");
+    const previous = { startAt: booking.startAt, endAt: booking.endAt };
+    try { booking.startAt = startAt; booking.endAt = endAt; await booking.save(); }
+    catch (error) {
+      await Asset.updateOne({ _id: booking.resourceId, organizationId: membership.organizationId, "bookingWindows.bookingId": booking._id }, { $set: { "bookingWindows.$.startAt": previous.startAt, "bookingWindows.$.endAt": previous.endAt } });
+      throw error;
+    }
+    feedback("/employee/bookings", { success: "Booking rescheduled" });
+  } catch (error) { if (isNextRedirect(error)) throw error; feedback("/employee/bookings", { error: error instanceof Error ? error.message : "Unable to reschedule booking" }); }
+}
+
+export async function cancelEmployeeBooking(formData: FormData) {
+  const { user, membership } = await requireEmployeeActor();
+  const id = String(formData.get("bookingId") ?? "");
+  if (!mongoose.isValidObjectId(id)) feedback("/employee/bookings", { error: "Invalid booking" });
+  const booking = await ResourceBooking.findOneAndUpdate({ _id: id, organizationId: membership.organizationId, bookedBy: membership._id, status: "Upcoming", startAt: { $gt: new Date() } }, { $set: { status: "Cancelled" } }, { new: true });
+  if (!booking) feedback("/employee/bookings", { error: "Booking cannot be cancelled" });
+  await Asset.updateOne({ _id: booking.resourceId, organizationId: membership.organizationId, "bookingWindows.bookingId": booking._id }, { $set: { "bookingWindows.$.status": "Cancelled" } });
+  await createActivityLog({ organizationId: membership.organizationId, actorId: user.id, actorMembershipId: membership._id, assetId: booking.resourceId, action: "RESOURCE_BOOKING_CANCELLED", entityType: "ResourceBooking", entityId: booking._id, description: "Cancelled a resource booking.", previousState: { status: "Upcoming" }, newState: { status: "Cancelled" } });
+  feedback("/employee/bookings", { success: "Booking cancelled" });
 }

@@ -15,18 +15,19 @@ function fileKey(file: File) {
 }
 
 export function MaintenanceRequestForm({ assets }: { assets: Asset[] }) {
-  const [files, setFiles] = useState<File[]>([]);
+  const [images, setImages] = useState<File[]>([]);
+  const [documents, setDocuments] = useState<File[]>([]);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const uploadFile = (file: File, assetId: string) =>
+  const uploadFile = (file: File, assetId: string, kind: "images" | "documents") =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const data = new FormData();
       data.set("file", file);
       data.set("assetId", assetId);
-      data.set("kind", "documents");
+      data.set("kind", kind);
       data.set("context", "maintenance");
       xhr.open("POST", "/api/cloudinary/upload");
       xhr.upload.onprogress = (event) => {
@@ -65,7 +66,7 @@ export function MaintenanceRequestForm({ assets }: { assets: Asset[] }) {
           context: "maintenance",
           assetId,
           publicId: item.publicId,
-          kind: "documents",
+          kind: item.kind,
           resourceType: item.resourceType,
           cleanupProof: item.cleanupProof,
         }),
@@ -80,12 +81,14 @@ export function MaintenanceRequestForm({ assets }: { assets: Asset[] }) {
     const formData = new FormData(event.currentTarget);
     const assetId = String(formData.get("assetId") ?? "");
     let requestId = "";
-    let uploaded: Array<Record<string, unknown>> = [];
+    const uploaded: Array<Record<string, unknown>> = [];
     try {
       const created = await createMaintenanceRequest(formData);
       if (!created.ok) throw new Error(created.error);
       requestId = created.requestId;
-      uploaded = await Promise.all(files.map((file) => uploadFile(file, assetId)));
+      for (const [kind, files] of [["images", images], ["documents", documents]] as const) {
+        for (const file of files) uploaded.push({ ...(await uploadFile(file, assetId, kind)), kind });
+      }
       if (uploaded.length) {
         const attachData = new FormData();
         attachData.set("requestId", requestId);
@@ -112,7 +115,8 @@ export function MaintenanceRequestForm({ assets }: { assets: Asset[] }) {
       <label className="grid gap-1 text-[12px]">Asset<select className="h-10 rounded border px-2" name="assetId" required><option value="">Select asset</option>{assets.map((asset) => <option key={asset._id} value={asset._id}>{asset.assetTag} · {asset.name}</option>)}</select></label>
       <label className="grid gap-1 text-[12px]">Priority<select className="h-10 rounded border px-2" name="priority" defaultValue="Medium">{["Low","Medium","High","Critical"].map((priority) => <option key={priority}>{priority}</option>)}</select></label>
       <label className="grid gap-1 text-[12px]">Issue description<textarea className="min-h-20 rounded border px-2 py-1" name="issueDescription" required /></label>
-      <div className="grid gap-1 text-[12px]">Supporting documents<AssetFileUpload kind="documents" files={files} setFiles={setFiles} existing={[]} onDeleteExisting={async () => undefined} progress={progress} maxFiles={10} /></div>
+      <div className="grid gap-1 text-[12px]">Supporting photos<AssetFileUpload kind="images" files={images} setFiles={setImages} existing={[]} onDeleteExisting={async () => undefined} progress={progress} maxFiles={10} /></div>
+      <div className="grid gap-1 text-[12px]">Supporting documents<AssetFileUpload kind="documents" files={documents} setFiles={setDocuments} existing={[]} onDeleteExisting={async () => undefined} progress={progress} maxFiles={10} /></div>
       {error && <p className="text-[12px] text-red-700">{error}</p>}
       <button disabled={submitting} className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)] disabled:opacity-60">Submit maintenance request</button>
     </form>

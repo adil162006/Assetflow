@@ -27,6 +27,9 @@ const assetAllocationSchema = new mongoose.Schema(
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     returnRequestedAt: { type: Date, default: null },
     returnRequestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    returnRequestReason: { type: String, trim: true, default: "" },
+    returnRequestRemarks: { type: String, trim: true, default: "" },
+    returnReviewNotes: { type: String, trim: true, default: "" },
     returnRequestStatus: {
       type: String,
       enum: ["None", "Pending", "Approved", "Rejected"],

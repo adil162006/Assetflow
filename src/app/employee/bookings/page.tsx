@@ -1,0 +1,29 @@
+import { requireOrganizationMembership } from "@/auth/permissions";
+import { Asset } from "@/models/Asset";
+import { ResourceBooking } from "@/models/ResourceBooking";
+import { ToastFeedback } from "@/components/ToastFeedback";
+import { cancelEmployeeBooking, createEmployeeBooking, rescheduleEmployeeBooking } from "../actions";
+import { syncResourceBookingStatuses } from "@/services/resource-booking.service";
+
+export default async function EmployeeBookingsPage({ searchParams }: { searchParams: Promise<{ date?: string; resource?: string; success?: string; error?: string }> }) {
+  const { membership } = await requireOrganizationMembership();
+  const params = await searchParams;
+  const start = params.date && !Number.isNaN(Date.parse(params.date)) ? new Date(`${params.date}T00:00:00`) : new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start); end.setDate(end.getDate() + 7);
+  await syncResourceBookingStatuses(membership.organizationId);
+  const resources = await Asset.find({ organizationId: membership.organizationId, isSharedBookable: true, status: { $nin: ["Retired", "Disposed", "Lost", "Under Maintenance"] } }).sort({ assetTag: 1 }).lean();
+  const scheduleFilter: Record<string, unknown> = { organizationId: membership.organizationId, startAt: { $lt: end }, endAt: { $gt: start }, status: { $in: ["Upcoming", "Ongoing"] } };
+  if (params.resource) scheduleFilter.resourceId = params.resource;
+  const [schedule, mine] = await Promise.all([
+    ResourceBooking.find(scheduleFilter).sort({ startAt: 1 }).lean(),
+    ResourceBooking.find({ organizationId: membership.organizationId, bookedBy: membership._id }).sort({ startAt: -1 }).limit(50).lean(),
+  ]);
+  const assetById = new Map(resources.map((asset) => [asset._id.toString(), asset]));
+  return <main className="workspace-page"><ToastFeedback success={params.success} error={params.error} /><header className="workspace-heading"><p>Shared resources</p><h1>Resource Booking</h1><span>Check the shared schedule and manage your bookings.</span></header>
+    <section className="mb-6 rounded border bg-[var(--color-cotton)] p-5"><h2 className="mb-4 text-xl">Book a resource</h2>{resources.length===0?<p>No shared resources are available.</p>:<form action={createEmployeeBooking} className="grid gap-3 md:grid-cols-2"><label className="grid gap-1 text-sm">Resource<select className="rounded border p-2" name="resourceId" required>{resources.map((resource)=><option key={resource._id.toString()} value={resource._id.toString()}>{resource.assetTag} · {resource.name} · {resource.location||"No location"}</option>)}</select></label><label className="grid gap-1 text-sm">Purpose<input className="rounded border p-2" name="purpose" maxLength={200} required /></label><label className="grid gap-1 text-sm">Start<input className="rounded border p-2" name="startAt" type="datetime-local" required /></label><label className="grid gap-1 text-sm">End<input className="rounded border p-2" name="endAt" type="datetime-local" required /></label><label className="grid gap-1 text-sm md:col-span-2">Details<textarea className="rounded border p-2" name="details" maxLength={1000} /></label><button className="rounded bg-[var(--color-board)] p-3 text-[var(--color-board-type)] md:col-span-2">Confirm booking</button></form>}</section>
+    <form className="mb-3 flex flex-wrap gap-2"><label className="grid gap-1 text-sm">Week of<input className="rounded border p-2" type="date" name="date" defaultValue={start.toISOString().slice(0,10)} /></label><label className="grid gap-1 text-sm">Resource<select className="rounded border p-2" name="resource" defaultValue={params.resource}><option value="">All resources</option>{resources.map((resource)=><option key={resource._id.toString()} value={resource._id.toString()}>{resource.assetTag} · {resource.name}</option>)}</select></label><button className="self-end rounded border px-4 py-2">Show week</button></form>
+    <section className="mb-6 rounded border bg-[var(--color-cotton)] p-5"><h2 className="mb-3 text-xl">Seven day availability</h2>{schedule.length===0?<p>No active bookings in this date range.</p>:schedule.map((booking)=><article key={booking._id.toString()} className="border-t py-3 text-sm"><strong>{assetById.get(booking.resourceId.toString())?.name ?? "Shared resource"}</strong><p>{booking.startAt.toLocaleString()} – {booking.endAt.toLocaleString()} · {booking.status}</p></article>)}</section>
+    <section className="rounded border bg-[var(--color-cotton)] p-5"><h2 className="mb-3 text-xl">My bookings</h2>{mine.length===0?<p>No booking history.</p>:mine.map((booking)=>{const resource=assetById.get(booking.resourceId.toString());return <article key={booking._id.toString()} className="border-t py-3"><div className="flex flex-wrap justify-between gap-2"><strong>{resource?.assetTag} · {resource?.name ?? "Resource"} · {booking.purpose}</strong><span>{booking.status}</span></div><p className="text-sm">{booking.startAt.toLocaleString()} – {booking.endAt.toLocaleString()}</p>{booking.details&&<p className="text-sm">{booking.details}</p>}{booking.status==="Upcoming"&&booking.startAt>new Date()&&<div className="mt-2 grid gap-2"><form action={cancelEmployeeBooking}><input type="hidden" name="bookingId" value={booking._id.toString()} /><button className="rounded border px-3 py-2 text-sm">Cancel booking</button></form><form action={rescheduleEmployeeBooking} className="flex flex-wrap gap-2"><input type="hidden" name="bookingId" value={booking._id.toString()} /><label className="grid gap-1 text-xs">New start<input className="rounded border p-2 text-sm" name="startAt" type="datetime-local" required /></label><label className="grid gap-1 text-xs">New end<input className="rounded border p-2 text-sm" name="endAt" type="datetime-local" required /></label><button className="self-end rounded border px-3 py-2 text-sm">Reschedule</button></form></div>}</article>;})}</section>
+  </main>;
+}

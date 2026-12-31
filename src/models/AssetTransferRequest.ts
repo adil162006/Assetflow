@@ -10,6 +10,9 @@ const assetTransferRequestSchema = new mongoose.Schema(
     fromDepartmentId: { type: mongoose.Schema.Types.ObjectId, ref: "Department", default: null },
     toDepartmentId: { type: mongoose.Schema.Types.ObjectId, ref: "Department", default: null },
     reason: { type: String, trim: true, required: true },
+    requestRemarks: { type: String, trim: true, default: "" },
+    departmentHeadDecision: { type: String, enum: ["Pending", "Approved", "Rejected", "Not Required"], default: "Pending" },
+    assetManagerDecision: { type: String, enum: ["Pending", "Approved", "Rejected", "Not Reached"], default: "Pending" },
     status: {
       type: String,
       enum: [
@@ -27,6 +30,8 @@ const assetTransferRequestSchema = new mongoose.Schema(
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     reviewedAt: { type: Date, default: null },
     reviewNotes: { type: String, trim: true, default: "" },
+    departmentHeadNotes: { type: String, trim: true, default: "" },
+    assetManagerNotes: { type: String, trim: true, default: "" },
     departmentHeadApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     departmentHeadApprovedAt: { type: Date, default: null },
     assetManagerApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

@@ -664,6 +664,7 @@ export async function approveTransferRequest(formData: FormData) {
       transfer.status = "Department Head Approved";
       transfer.departmentHeadApprovedBy = new mongoose.Types.ObjectId(user.id);
       transfer.departmentHeadApprovedAt = new Date();
+      transfer.departmentHeadDecision = "Approved";
     } else {
       if (transfer.status === "Pending") {
         const activeDepartmentHead = await Membership.exists({
@@ -678,6 +679,7 @@ export async function approveTransferRequest(formData: FormData) {
         if (!canTransitionTransfer("Pending", "Asset Manager Approved")) {
           throw new Error("Invalid transfer transition");
         }
+        transfer.departmentHeadDecision = "Not Required";
       } else {
         if (!canTransitionTransfer("Department Head Approved", "Asset Manager Approved")) {
           throw new Error("Invalid transfer transition");
@@ -686,10 +688,17 @@ export async function approveTransferRequest(formData: FormData) {
       transfer.status = "Asset Manager Approved";
       transfer.assetManagerApprovedBy = new mongoose.Types.ObjectId(user.id);
       transfer.assetManagerApprovedAt = new Date();
+      transfer.assetManagerDecision = "Approved";
     }
     transfer.reviewedBy = new mongoose.Types.ObjectId(user.id);
     transfer.reviewedAt = new Date();
     transfer.reviewNotes = String(formData.get("reviewNotes") ?? "").trim();
+    if (membership.role === "DEPARTMENT_HEAD") transfer.departmentHeadNotes = transfer.reviewNotes;
+    else transfer.assetManagerNotes = transfer.reviewNotes;
+    if (membership.role === "DEPARTMENT_HEAD") transfer.departmentHeadDecision = "Rejected";
+    else transfer.assetManagerDecision = "Rejected";
+    if (membership.role === "DEPARTMENT_HEAD") transfer.assetManagerDecision = "Not Reached";
+    if (membership.role === "ASSET_MANAGER" && transfer.status === "Pending") transfer.departmentHeadDecision = "Not Required";
     await transfer.save();
     await createActivityLog({
       organizationId: membership.organizationId,
@@ -766,6 +775,8 @@ export async function rejectTransferRequest(formData: FormData) {
     transfer.reviewedBy = new mongoose.Types.ObjectId(user.id);
     transfer.reviewedAt = new Date();
     transfer.reviewNotes = String(formData.get("reviewNotes") ?? "").trim();
+    if (membership.role === "DEPARTMENT_HEAD") transfer.departmentHeadNotes = transfer.reviewNotes;
+    else transfer.assetManagerNotes = transfer.reviewNotes;
     await transfer.save();
     await createNotification({
       organizationId: membership.organizationId,
@@ -1100,6 +1111,38 @@ export async function approveAssetReturn(formData: FormData) {
   } catch (error) {
     if (isNextRedirect(error)) throw error;
     feedback("/asset-manager/returns", { error: error instanceof Error ? error.message : "Unable to approve return" });
+  }
+}
+
+export async function rejectAssetReturn(formData: FormData) {
+  const { user, membership, organization } = await requireAssetManagerOrganization();
+  const allocationId = String(formData.get("allocationId") ?? "");
+  if (!mongoose.isValidObjectId(allocationId)) feedback("/asset-manager/returns", { error: "Invalid return request" });
+  try {
+    const reviewNotes = String(formData.get("reviewNotes") ?? "").trim();
+    if (!reviewNotes || reviewNotes.length > 1000) throw new Error("Enter a rejection reason (up to 1,000 characters)");
+    const allocation = await AssetAllocation.findOneAndUpdate(
+      { _id: new mongoose.Types.ObjectId(allocationId), organizationId: organization._id, status: { $in: ["Active", "Overdue"] }, returnRequestStatus: "Pending" },
+      { $set: { returnRequestStatus: "Rejected", returnReviewNotes: reviewNotes } },
+      { new: true }
+    );
+    if (!allocation) throw new Error("Pending return request not found");
+    await createActivityLog({
+      organizationId: organization._id,
+      assetId: allocation.assetId,
+      actorId: user.id,
+      actorMembershipId: membership._id,
+      action: "RETURN_REQUEST_REJECTED",
+      entityType: "AssetAllocation",
+      entityId: allocation._id,
+      description: "Rejected an employee asset return request.",
+      previousState: { returnRequestStatus: "Pending" },
+      newState: { returnRequestStatus: "Rejected", reviewNotes },
+    });
+    feedback("/asset-manager/returns", { success: "Return request rejected" });
+  } catch (error) {
+    if (isNextRedirect(error)) throw error;
+    feedback("/asset-manager/returns", { error: error instanceof Error ? error.message : "Unable to reject return request" });
   }
 }
 
