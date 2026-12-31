@@ -6,7 +6,14 @@ export type MaintenanceStatus =
   | "In Progress"
   | "Resolved";
 
-export type TransferStatus = "Pending" | "Approved" | "Rejected" | "Cancelled" | "Completed";
+export type TransferStatus =
+  | "Pending"
+  | "Department Head Approved"
+  | "Asset Manager Approved"
+  | "Approved"
+  | "Rejected"
+  | "Cancelled"
+  | "Completed";
 export type AuditStatus = "Draft" | "Scheduled" | "In Progress" | "Completed" | "Closed" | "Cancelled";
 
 const maintenanceTransitions: Record<MaintenanceStatus, MaintenanceStatus[]> = {
@@ -19,7 +26,9 @@ const maintenanceTransitions: Record<MaintenanceStatus, MaintenanceStatus[]> = {
 };
 
 const transferTransitions: Record<TransferStatus, TransferStatus[]> = {
-  Pending: ["Approved", "Rejected", "Cancelled"],
+  Pending: ["Department Head Approved", "Asset Manager Approved", "Approved", "Rejected", "Cancelled"],
+  "Department Head Approved": ["Asset Manager Approved", "Rejected", "Cancelled"],
+  "Asset Manager Approved": ["Completed", "Cancelled"],
   Approved: ["Completed", "Cancelled"],
   Rejected: [],
   Cancelled: [],
@@ -53,4 +62,18 @@ export function buildAssetTag(currentValue: number) {
 
 export function isAssetEligibleForAllocation(status: string) {
   return status === "Available";
+}
+
+const assetLifecycleTransitions: Record<string, string[]> = {
+  Available: ["Lost", "Retired", "Disposed"],
+  Allocated: ["Lost"],
+  Reserved: ["Lost", "Retired", "Disposed"],
+  "Under Maintenance": [],
+  Lost: ["Retired", "Disposed"],
+  Retired: ["Disposed"],
+  Disposed: [],
+};
+
+export function canTransitionAssetLifecycle(from: string, to: string) {
+  return assetLifecycleTransitions[from]?.includes(to) ?? false;
 }

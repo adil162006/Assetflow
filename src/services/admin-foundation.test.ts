@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeSlug, validateCustomFields } from "./asset-category.service";
+import { normalizeSlug, validateAssetCustomFieldValues, validateCustomFields } from "./asset-category.service";
 import { canTransitionAudit } from "./audit.service";
 
 describe("asset category validation", () => {
@@ -35,6 +35,30 @@ describe("asset category validation", () => {
         { key: "warranty", label: "Warranty", type: "NUMBER", required: true, defaultValue: "many" },
       ])
     ).toThrow("invalid numeric default");
+  });
+
+  test("applies defaults and normalizes supported field values", () => {
+    expect(validateAssetCustomFieldValues([
+      { key: "manufacturer", label: "Manufacturer", type: "TEXT", required: true },
+      { key: "warrantyMonths", label: "Warranty months", type: "NUMBER", defaultValue: 12 },
+      { key: "active", label: "Active", type: "BOOLEAN", defaultValue: false },
+      { key: "purchasedOn", label: "Purchased on", type: "DATE" },
+      { key: "grade", label: "Grade", type: "SELECT", options: ["A", "B"] },
+    ], { manufacturer: "  Acme  ", purchasedOn: "2026-12-30", grade: "A" })).toEqual({
+      manufacturer: "Acme", warrantyMonths: 12, active: false, purchasedOn: "2026-12-30", grade: "A",
+    });
+  });
+
+  test("rejects missing required, invalid typed, and unknown custom values", () => {
+    const fields = [
+      { key: "serial", label: "Serial", type: "TEXT" as const, required: true },
+      { key: "cost", label: "Cost", type: "NUMBER" as const },
+      { key: "kind", label: "Kind", type: "SELECT" as const, options: ["Laptop", "Monitor"] },
+    ];
+    expect(() => validateAssetCustomFieldValues(fields, {})).toThrow("Serial is required");
+    expect(() => validateAssetCustomFieldValues(fields, { serial: "X", cost: "many" })).toThrow("Cost must be a valid number");
+    expect(() => validateAssetCustomFieldValues(fields, { serial: "X", kind: "Phone" })).toThrow("must match an allowed option");
+    expect(() => validateAssetCustomFieldValues(fields, { serial: "X", unexpected: "value" })).toThrow("Unknown custom field");
   });
 });
 

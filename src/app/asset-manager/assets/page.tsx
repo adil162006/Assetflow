@@ -18,11 +18,14 @@ export default async function AssetDirectoryPage({
   const page = Math.max(1, Number(params.page ?? 1) || 1);
   const pageSize = 20;
   const filter: Record<string, unknown> = { organizationId: organization._id };
-  if (params.search?.trim()) filter.$or = [
-    { name: { $regex: params.search.trim(), $options: "i" } },
-    { assetTag: { $regex: params.search.trim(), $options: "i" } },
-    { serialNumber: { $regex: params.search.trim(), $options: "i" } },
-  ];
+  if (params.search?.trim()) {
+    const escapedSearch = params.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.$or = [
+      { name: { $regex: escapedSearch, $options: "i" } },
+      { assetTag: { $regex: escapedSearch, $options: "i" } },
+      { serialNumber: { $regex: escapedSearch, $options: "i" } },
+    ];
+  }
   if (params.category && mongoose.isValidObjectId(params.category)) filter.categoryId = new mongoose.Types.ObjectId(params.category);
   if (params.department && mongoose.isValidObjectId(params.department)) filter.departmentId = new mongoose.Types.ObjectId(params.department);
   if (params.location?.trim()) filter.location = { $regex: params.location.trim(), $options: "i" };

@@ -1,7 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { createAsset, updateAsset } from "@/app/asset-manager/actions";
+import type { FormEvent } from "react";
+import {
+  attachAssetFiles,
+  createAsset,
+  deleteLegacyAssetAttachment,
+  updateAsset,
+} from "@/app/asset-manager/actions";
+import {
+  AssetFileUpload,
+  type ExistingAttachment,
+} from "@/components/asset-manager/AssetFileUpload";
 
 type CustomField = {
   key: string;
@@ -9,6 +19,7 @@ type CustomField = {
   type: "TEXT" | "NUMBER" | "DATE" | "BOOLEAN" | "SELECT";
   required?: boolean;
   options?: string[];
+  defaultValue?: unknown;
 };
 
 type Category = {
@@ -31,8 +42,8 @@ type InitialAsset = {
   location?: string | null;
   departmentId?: string | null;
   isSharedBookable?: boolean;
-  images?: { url: string }[];
-  documents?: { url: string }[];
+  images?: ExistingAttachment[];
+  documents?: ExistingAttachment[];
   customFields?: Record<string, unknown>;
 };
 
@@ -40,13 +51,28 @@ export function AssetRegistrationForm({
   categories,
   departments,
   initialAsset,
+  maxImages = 10,
+  maxDocuments = 10,
 }: {
   categories: Category[];
   departments: Department[];
   initialAsset?: InitialAsset;
+  maxImages?: number;
+  maxDocuments?: number;
 }) {
   const [categoryId, setCategoryId] = useState(initialAsset?.categoryId ?? "");
-  const [customValues, setCustomValues] = useState<Record<string, unknown>>(initialAsset?.customFields ?? {});
+  const [customValues, setCustomValues] = useState<Record<string, unknown>>(() => {
+    const category = categories.find((item) => item._id === (initialAsset?.categoryId ?? categories[0]?._id));
+    const defaults = Object.fromEntries((category?.customFields ?? []).filter((field) => field.defaultValue !== undefined).map((field) => [field.key, field.defaultValue]));
+    return { ...defaults, ...(initialAsset?.customFields ?? {}) };
+  });
+  const [images, setImages] = useState<File[]>([]);
+  const [documents, setDocuments] = useState<File[]>([]);
+  const [existingImages, setExistingImages] = useState<ExistingAttachment[]>(initialAsset?.images ?? []);
+  const [existingDocuments, setExistingDocuments] = useState<ExistingAttachment[]>(initialAsset?.documents ?? []);
+  const [progress, setProgress] = useState<Record<string, number>>({});
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const selectedCategory = useMemo(
     () => categories.find((category) => category._id === categoryId),
     [categories, categoryId]
@@ -54,9 +80,141 @@ export function AssetRegistrationForm({
   const setCustomValue = (key: string, value: unknown) => {
     setCustomValues((current) => ({ ...current, [key]: value }));
   };
-  const action = initialAsset ? updateAsset : createAsset;
+  const uploadFile = (file: File, assetId: string, kind: "images" | "documents") =>
+    new Promise<{ metadata: Record<string, unknown> }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const data = new FormData();
+      data.set("file", file);
+      data.set("assetId", assetId);
+      data.set("kind", kind);
+      data.set(
+        "selectedCount",
+        String(kind === "images" ? images.length : documents.length)
+      );
+      xhr.open("POST", "/api/cloudinary/upload");
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          const key = `${file.name}:${file.size}:${file.lastModified}`;
+          setProgress((current) => ({ ...current, [key]: Math.round((event.loaded / event.total) * 100) }));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const response = JSON.parse(xhr.responseText) as { metadata?: Record<string, unknown>; error?: string };
+          if (xhr.status >= 200 && xhr.status < 300 && response.metadata) resolve({ metadata: response.metadata });
+          else reject(new Error(response.error ?? "Upload failed"));
+        } catch {
+          reject(new Error("Upload failed"));
+        }
+      };
+      xhr.onerror = () => reject(new Error("Upload failed"));
+      xhr.send(data);
+    });
+
+  const cleanupUploads = async (
+    assetId: string,
+    kind: "images" | "documents",
+    metadata: Array<Record<string, unknown>>
+  ) => {
+    await Promise.all(metadata.map((item) =>
+      fetch("/api/cloudinary/delete", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assetId,
+          publicId: item.publicId,
+          kind,
+          resourceType: item.resourceType,
+          cleanupProof: item.cleanupProof,
+        }),
+      })
+    ));
+  };
+
+  const uploadSelected = async (
+    assetId: string,
+    kind: "images" | "documents",
+    files: File[]
+  ) => {
+    const uploaded = await Promise.all(files.map((file) => uploadFile(file, assetId, kind)));
+    const metadata = uploaded.map((item) => item.metadata);
+    const attachData = new FormData();
+    attachData.set("assetId", assetId);
+    attachData.set("kind", kind);
+    attachData.set("metadata", JSON.stringify(metadata));
+    const attached = await attachAssetFiles(attachData);
+    if (!attached.ok) {
+      await cleanupUploads(assetId, kind, metadata);
+      throw new Error(attached.error);
+    }
+    return metadata;
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    const formData = new FormData(event.currentTarget);
+    let assetId = initialAsset?._id ?? "";
+    let uploadedImages: Array<Record<string, unknown>> = [];
+    let uploadedDocuments: Array<Record<string, unknown>> = [];
+    try {
+      if (!initialAsset) {
+        const created = await createAsset(formData);
+        if (!created.ok) throw new Error(created.error);
+        assetId = created.assetId;
+      }
+      if (images.length) {
+        uploadedImages = await uploadSelected(assetId, "images", images);
+      }
+      if (documents.length) {
+        uploadedDocuments = await uploadSelected(assetId, "documents", documents);
+      }
+      if (initialAsset) {
+        const updated = await updateAsset(formData);
+        if (!updated.ok) throw new Error(updated.error);
+      }
+      window.location.href = `/asset-manager/assets/${assetId}?success=${encodeURIComponent(initialAsset ? "Asset updated" : "Asset registered")}`;
+    } catch (caught) {
+      if (assetId && uploadedImages.length) await cleanupUploads(assetId, "images", uploadedImages);
+      if (assetId && uploadedDocuments.length) await cleanupUploads(assetId, "documents", uploadedDocuments);
+      const message = caught instanceof Error ? caught.message : "Unable to save asset";
+      if (!initialAsset && assetId) {
+        window.location.href = `/asset-manager/assets/${assetId}?error=${encodeURIComponent(message)}`;
+        return;
+      }
+      setError(message);
+      setSubmitting(false);
+    }
+  };
+
+  const deleteExisting = async (kind: "images" | "documents", attachment: ExistingAttachment) => {
+    if (!initialAsset) return;
+    if (attachment.publicId) {
+      const response = await fetch("/api/cloudinary/delete", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assetId: initialAsset._id,
+          publicId: attachment.publicId,
+          kind,
+          resourceType: attachment.resourceType ?? "image",
+        }),
+      });
+      if (!response.ok) throw new Error("Unable to delete existing file");
+    } else if (attachment.url) {
+      const data = new FormData();
+      data.set("assetId", initialAsset._id);
+      data.set("kind", kind);
+      data.set("url", attachment.url);
+      const removed = await deleteLegacyAssetAttachment(data);
+      if (!removed.ok) throw new Error(removed.error);
+    }
+    if (kind === "images") setExistingImages((current) => current.filter((item) => item !== attachment));
+    else setExistingDocuments((current) => current.filter((item) => item !== attachment));
+  };
   return (
-    <form action={action} className="grid gap-5 md:grid-cols-2">
+    <form onSubmit={submit} className="grid gap-5 md:grid-cols-2">
       {initialAsset && <input type="hidden" name="assetId" value={initialAsset._id} />}
       <input type="hidden" name="customFields" value={JSON.stringify(customValues)} />
       <label className="grid gap-2 text-[13px] font-medium">
@@ -65,7 +223,15 @@ export function AssetRegistrationForm({
       </label>
       <label className="grid gap-2 text-[13px] font-medium">
         Category
-        <select className="h-11 rounded-[6px] border border-[var(--color-muted)] px-3" name="categoryId" required value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+        <select className="h-11 rounded-[6px] border border-[var(--color-muted)] px-3" name="categoryId" required value={categoryId} onChange={(event) => {
+          const nextCategoryId = event.target.value;
+          setCategoryId(nextCategoryId);
+          const nextFields = categories.find((category) => category._id === nextCategoryId)?.customFields ?? [];
+          setCustomValues((current) => ({
+            ...Object.fromEntries(nextFields.filter((field) => field.defaultValue !== undefined).map((field) => [field.key, field.defaultValue])),
+            ...Object.fromEntries(nextFields.filter((field) => Object.hasOwn(current, field.key)).map((field) => [field.key, current[field.key]])),
+          }));
+        }}>
           <option value="">Select category</option>
           {categories.map((category) => <option key={category._id} value={category._id}>{category.name}</option>)}
         </select>
@@ -107,14 +273,14 @@ export function AssetRegistrationForm({
         <input type="checkbox" name="isSharedBookable" defaultChecked={initialAsset?.isSharedBookable ?? false} />
         Shared / bookable resource
       </label>
-      <label className="grid gap-2 text-[13px] font-medium">
-        Image URLs
-        <textarea className="min-h-20 rounded-[6px] border border-[var(--color-muted)] px-3 py-2" name="images" placeholder="https://... one per line" defaultValue={initialAsset?.images?.map((image) => image.url).join("\n") ?? ""} />
-      </label>
-      <label className="grid gap-2 text-[13px] font-medium">
-        Document URLs
-        <textarea className="min-h-20 rounded-[6px] border border-[var(--color-muted)] px-3 py-2" name="documents" placeholder="https://... one per line" defaultValue={initialAsset?.documents?.map((document) => document.url).join("\n") ?? ""} />
-      </label>
+      <div className="grid gap-2 text-[13px] font-medium">
+        Asset images
+        <AssetFileUpload kind="images" files={images} setFiles={setImages} existing={existingImages} onDeleteExisting={(attachment) => deleteExisting("images", attachment)} progress={progress} maxFiles={maxImages} />
+      </div>
+      <div className="grid gap-2 text-[13px] font-medium">
+        Asset documents
+        <AssetFileUpload kind="documents" files={documents} setFiles={setDocuments} existing={existingDocuments} onDeleteExisting={(attachment) => deleteExisting("documents", attachment)} progress={progress} maxFiles={maxDocuments} />
+      </div>
       {selectedCategory?.customFields.map((field) => (
         <label key={field.key} className="grid gap-2 text-[13px] font-medium">
           {field.label}{field.required ? " *" : ""}
@@ -130,7 +296,8 @@ export function AssetRegistrationForm({
           )}
         </label>
       ))}
-      <button className="h-11 rounded-[8px] bg-[var(--color-board)] px-5 font-semibold text-[var(--color-board-type)] md:col-span-2" type="submit">
+      {error && <p className="text-[13px] text-red-700 md:col-span-2">{error}</p>}
+      <button disabled={submitting} className="h-11 rounded-[8px] bg-[var(--color-board)] px-5 font-semibold text-[var(--color-board-type)] disabled:opacity-60 md:col-span-2" type="submit">
         {initialAsset ? "Save asset" : "Register asset"}
       </button>
     </form>

@@ -12,13 +12,25 @@ const assetTransferRequestSchema = new mongoose.Schema(
     reason: { type: String, trim: true, required: true },
     status: {
       type: String,
-      enum: ["Pending", "Approved", "Rejected", "Cancelled", "Completed"],
+      enum: [
+        "Pending",
+        "Department Head Approved",
+        "Asset Manager Approved",
+        "Approved",
+        "Rejected",
+        "Cancelled",
+        "Completed",
+      ],
       default: "Pending",
       index: true,
     },
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     reviewedAt: { type: Date, default: null },
     reviewNotes: { type: String, trim: true, default: "" },
+    departmentHeadApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    departmentHeadApprovedAt: { type: Date, default: null },
+    assetManagerApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    assetManagerApprovedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
   },
   { timestamps: true, collection: "assetTransferRequests" }
@@ -26,7 +38,14 @@ const assetTransferRequestSchema = new mongoose.Schema(
 
 assetTransferRequestSchema.index(
   { organizationId: 1, assetId: 1 },
-  { unique: true, partialFilterExpression: { status: { $in: ["Pending", "Approved"] } } }
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: {
+        $in: ["Pending", "Department Head Approved", "Asset Manager Approved", "Approved"],
+      },
+    },
+  }
 );
 assetTransferRequestSchema.index({ organizationId: 1, status: 1, createdAt: -1 });
 assetTransferRequestSchema.index({ organizationId: 1, requestedTo: 1, status: 1 });

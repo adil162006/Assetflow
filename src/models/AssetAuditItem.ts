@@ -2,8 +2,24 @@ import mongoose, { InferSchemaType, Model } from "mongoose";
 
 const attachmentSchema = new mongoose.Schema(
   {
-    url: { type: String, required: true, trim: true },
+    publicId: { type: String, trim: true, default: undefined },
+    secureUrl: { type: String, trim: true, default: undefined },
+    url: { type: String, trim: true, default: undefined },
     fileName: { type: String, trim: true, default: "" },
+    originalFilename: { type: String, trim: true, default: "" },
+    format: { type: String, trim: true, default: "" },
+    bytes: { type: Number, min: 0, default: 0 },
+    resourceType: {
+      type: String,
+      enum: ["image", "raw"],
+      default: undefined,
+    },
+    uploadedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: undefined,
+    },
+    uploadedAt: { type: Date, default: undefined },
   },
   { _id: false }
 );

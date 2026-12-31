@@ -9,12 +9,17 @@ const notificationSchema = new mongoose.Schema(
     message: { type: String, required: true, trim: true },
     entityType: { type: String, trim: true, default: "" },
     entityId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    dedupeKey: { type: String, trim: true, default: undefined },
     isRead: { type: Boolean, default: false, index: true },
   },
   { timestamps: { createdAt: true, updatedAt: false }, collection: "notifications" }
 );
 
 notificationSchema.index({ organizationId: 1, recipientId: 1, isRead: 1, createdAt: -1 });
+notificationSchema.index(
+  { organizationId: 1, recipientId: 1, dedupeKey: 1 },
+  { unique: true, sparse: true }
+);
 
 export type NotificationDocument = InferSchemaType<typeof notificationSchema> & {
   _id: mongoose.Types.ObjectId;

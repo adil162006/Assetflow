@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildAssetTag,
   canTransitionAudit,
+  canTransitionAssetLifecycle,
   canTransitionMaintenance,
   canTransitionTransfer,
   isAssetEligibleForAllocation,
@@ -35,5 +36,12 @@ describe("asset manager policy", () => {
     expect(isAssetEligibleForAllocation("Available")).toBe(true);
     expect(isAssetEligibleForAllocation("Allocated")).toBe(false);
     expect(isAssetEligibleForAllocation("Under Maintenance")).toBe(false);
+  });
+
+  test("allows only valid asset lifecycle transitions", () => {
+    expect(canTransitionAssetLifecycle("Available", "Retired")).toBe(true);
+    expect(canTransitionAssetLifecycle("Allocated", "Retired")).toBe(false);
+    expect(canTransitionAssetLifecycle("Lost", "Disposed")).toBe(true);
+    expect(canTransitionAssetLifecycle("Disposed", "Available")).toBe(false);
   });
 });

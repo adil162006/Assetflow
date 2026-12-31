@@ -10,6 +10,11 @@ import { MaintenanceRequest, type MaintenanceRequestDocument } from "@/models/Ma
 import { Membership } from "@/models/Membership";
 import { createActivityLog } from "@/services/activity-log.service";
 import { createNotifications } from "@/services/notification.service";
+import {
+  getCloudinaryResourceMetadata,
+  isPublicIdInAssetFolder,
+  type CloudinaryResourceType,
+} from "@/services/cloudinary.service";
 
 function feedback(path: string, params: Record<string, string>): never {
   redirect(`${path}?${new URLSearchParams(params).toString()}`);
@@ -18,13 +23,6 @@ function feedback(path: string, params: Record<string, string>): never {
 function isNextRedirect(error: unknown) {
   return typeof error === "object" && error !== null && "digest" in error &&
     String(error.digest).includes("NEXT_REDIRECT");
-}
-
-function parseAttachments(value: string) {
-  return value.split(/[\n,]/).map((item) => item.trim()).filter(Boolean).map((url) => ({
-    url,
-    fileName: url.split("/").pop() ?? "attachment",
-  }));
 }
 
 async function requireEmployeeActor() {
@@ -171,7 +169,9 @@ export async function requestAssetReturn(formData: FormData) {
 export async function createMaintenanceRequest(formData: FormData) {
   const { user, membership } = await requireEmployeeActor();
   const assetId = String(formData.get("assetId") ?? "");
-  if (!mongoose.isValidObjectId(assetId)) feedback("/employee", { error: "Invalid asset" });
+  if (!mongoose.isValidObjectId(assetId)) {
+    return { ok: false as const, error: "Invalid asset" };
+  }
   try {
     const asset = await Asset.findOne({
       _id: new mongoose.Types.ObjectId(assetId),
@@ -188,7 +188,7 @@ export async function createMaintenanceRequest(formData: FormData) {
       requestedBy: new mongoose.Types.ObjectId(user.id),
       issueDescription,
       priority,
-      attachments: parseAttachments(String(formData.get("attachments") ?? "")),
+      attachments: [],
       status: "Pending",
     }) as unknown as MaintenanceRequestDocument;
     await createActivityLog({
@@ -210,9 +210,94 @@ export async function createMaintenanceRequest(formData: FormData) {
       "MaintenanceRequest",
       request._id
     );
-    feedback("/employee", { success: "Maintenance request submitted" });
+    return { ok: true as const, requestId: request._id.toString() };
   } catch (error) {
-    if (isNextRedirect(error)) throw error;
-    feedback("/employee", { error: error instanceof Error ? error.message : "Unable to raise maintenance request" });
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Unable to raise maintenance request",
+    };
+  }
+}
+
+type AttachmentMetadataInput = {
+  publicId: string;
+  secureUrl: string;
+  format: string;
+  bytes: number;
+  resourceType: CloudinaryResourceType;
+  originalFilename?: string;
+};
+
+export async function attachMaintenanceAttachments(formData: FormData) {
+  const { user, membership } = await requireEmployeeActor();
+  const requestId = String(formData.get("requestId") ?? "");
+  const assetId = String(formData.get("assetId") ?? "");
+  const metadataRaw = String(formData.get("metadata") ?? "");
+  if (
+    !mongoose.isValidObjectId(requestId) ||
+    !mongoose.isValidObjectId(assetId)
+  ) {
+    return { ok: false as const, error: "Invalid attachment request" };
+  }
+  try {
+    const request = await MaintenanceRequest.findOne({
+      _id: new mongoose.Types.ObjectId(requestId),
+      organizationId: membership.organizationId,
+      requestedBy: new mongoose.Types.ObjectId(user.id),
+      assetId: new mongoose.Types.ObjectId(assetId),
+    });
+    if (!request) throw new Error("Maintenance request not found");
+    const parsed = JSON.parse(metadataRaw) as AttachmentMetadataInput[];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return { ok: true as const };
+    }
+    const attachments = [];
+    for (const item of parsed) {
+      if (
+        !item.publicId ||
+        !isPublicIdInAssetFolder(
+          item.publicId,
+          membership.organizationId.toString(),
+          assetId,
+          "documents"
+        )
+      ) {
+        throw new Error("Attachment is outside the authorized asset folder");
+      }
+      const metadata = await getCloudinaryResourceMetadata(
+        item.publicId,
+        item.resourceType
+      );
+      attachments.push({
+        publicId: metadata.publicId,
+        secureUrl: metadata.secureUrl,
+        format: metadata.format || item.format,
+        bytes: metadata.bytes || item.bytes,
+        resourceType: item.resourceType,
+        originalFilename: item.originalFilename ?? "",
+        fileName: item.originalFilename ?? "",
+        uploadedBy: new mongoose.Types.ObjectId(user.id),
+        uploadedAt: new Date(),
+      });
+    }
+    request.attachments.push(...attachments);
+    await request.save();
+    await createActivityLog({
+      organizationId: membership.organizationId,
+      assetId: request.assetId,
+      actorId: user.id,
+      actorMembershipId: membership._id,
+      action: "MAINTENANCE_ATTACHMENTS_ADDED",
+      entityType: "MaintenanceRequest",
+      entityId: request._id,
+      description: `Added ${attachments.length} maintenance attachments.`,
+      newState: { attachmentCount: request.attachments.length },
+    });
+    return { ok: true as const };
+  } catch (error) {
+    return {
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Unable to attach files",
+    };
   }
 }

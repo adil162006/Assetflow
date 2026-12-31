@@ -6,7 +6,8 @@ import { Asset } from "@/models/Asset";
 import { Membership } from "@/models/Membership";
 import { User } from "@/models/User";
 import { ToastFeedback } from "@/components/ToastFeedback";
-import { closeAssetAuditCycle, resolveAuditDiscrepancy, updateAssetAuditStatus, verifyAuditItem } from "../../actions";
+import { closeAssetAuditCycle, resolveAuditDiscrepancy, updateAssetAuditStatus } from "../../actions";
+import { AuditVerificationForm } from "@/components/asset-manager/AuditVerificationForm";
 
 export const instant = false;
 
@@ -49,7 +50,7 @@ export default async function AssetAuditDetailsPage({
         return (
           <article key={item._id.toString()} className="border-t py-4">
             <div className="mb-3 flex flex-wrap justify-between gap-3"><div><strong>{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</strong><span className="block text-[13px] text-[var(--color-muted)]">Auditor {auditor ? userById.get(auditor.userId.toString())?.name ?? "Assigned" : "Unassigned"} · {item.verificationStatus} · {item.reviewStatus}</span></div></div>
-            {cycle.status === "In Progress" && item.verificationStatus === "Pending" && <form action={verifyAuditItem} className="grid gap-3 md:grid-cols-2"><input type="hidden" name="itemId" value={item._id.toString()} /><label className="grid gap-1 text-[12px]">Verification<select className="h-10 rounded border px-2" name="verificationStatus" defaultValue="Verified"><option>Verified</option><option>Missing</option><option>Damaged</option></select></label><label className="grid gap-1 text-[12px]">Observed condition<select className="h-10 rounded border px-2" name="observedCondition" defaultValue=""><option value="">Not observed</option>{["Excellent","Good","Fair","Poor","Damaged"].map((condition) => <option key={condition}>{condition}</option>)}</select></label><label className="grid gap-1 text-[12px]">Observed location<input className="h-10 rounded border px-2" name="observedLocation" defaultValue={asset?.location ?? ""} /></label><label className="grid gap-1 text-[12px]">Attachments<textarea className="min-h-16 rounded border px-2 py-1" name="attachments" placeholder="URL per line" /></label><label className="grid gap-1 text-[12px] md:col-span-2">Notes<textarea className="min-h-16 rounded border px-2 py-1" name="notes" /></label><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)] md:col-span-2">Verify item</button></form>}
+            {cycle.status === "In Progress" && item.verificationStatus === "Pending" && <AuditVerificationForm itemId={item._id.toString()} assetId={item.assetId.toString()} initialLocation={asset?.location ?? ""} successPath={`/asset-manager/audits/${cycle._id}`} />}
             {["Missing","Damaged"].includes(item.verificationStatus) && item.reviewStatus !== "Resolved" && item.reviewStatus !== "Dismissed" && <form action={resolveAuditDiscrepancy} className="mt-4 grid gap-3 md:grid-cols-2"><input type="hidden" name="itemId" value={item._id.toString()} /><label className="grid gap-1 text-[12px]">Resolution<select className="h-10 rounded border px-2" name="resolution"><option>Resolved</option><option>Dismissed</option></select></label><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)] md:col-span-2">Resolve discrepancy</button></form>}
           </article>
         );

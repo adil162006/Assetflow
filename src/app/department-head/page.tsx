@@ -7,7 +7,8 @@ import { User } from "@/models/User";
 import { AssetAuditItem } from "@/models/AssetAuditItem";
 import { AssetAuditCycle } from "@/models/AssetAuditCycle";
 import { ToastFeedback } from "@/components/ToastFeedback";
-import { approveTransferRequest, rejectTransferRequest, verifyAuditItem } from "@/app/asset-manager/actions";
+import { approveTransferRequest, rejectTransferRequest } from "@/app/asset-manager/actions";
+import { AuditVerificationForm } from "@/components/asset-manager/AuditVerificationForm";
 
 export const instant = false;
 
@@ -64,7 +65,7 @@ export default async function DepartmentHeadPage({
         {auditItemsInProgress.length === 0 ? <p className="text-[13px] text-[var(--color-muted)]">No active audit items assigned to you.</p> : auditItemsInProgress.map((item) => {
           const asset = auditAssets.find((entry) => entry._id.toString() === item.assetId.toString());
           const cycle = auditCycles.find((entry) => entry._id.toString() === item.auditCycleId.toString());
-          return <article key={item._id.toString()} className="border-t py-5"><h3 className="text-lg">{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</h3><p className="mb-3 text-[13px] text-[var(--color-muted)]">{cycle?.name ?? "Audit"}</p><form action={verifyAuditItem} className="grid gap-3 md:grid-cols-2"><input type="hidden" name="itemId" value={item._id.toString()} /><label className="grid gap-1 text-[12px]">Verification<select className="h-10 rounded border px-2" name="verificationStatus" defaultValue="Verified"><option>Verified</option><option>Missing</option><option>Damaged</option></select></label><label className="grid gap-1 text-[12px]">Observed condition<select className="h-10 rounded border px-2" name="observedCondition"><option value="">Not observed</option>{["Excellent","Good","Fair","Poor","Damaged"].map((condition) => <option key={condition}>{condition}</option>)}</select></label><label className="grid gap-1 text-[12px]">Observed location<input className="h-10 rounded border px-2" name="observedLocation" defaultValue={asset?.location ?? ""} /></label><label className="grid gap-1 text-[12px]">Attachment URLs<textarea className="min-h-16 rounded border px-2 py-1" name="attachments" /></label><label className="grid gap-1 text-[12px] md:col-span-2">Notes<textarea className="min-h-16 rounded border px-2 py-1" name="notes" /></label><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)] md:col-span-2">Verify item</button></form></article>;
+          return <article key={item._id.toString()} className="border-t py-5"><h3 className="text-lg">{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</h3><p className="mb-3 text-[13px] text-[var(--color-muted)]">{cycle?.name ?? "Audit"}</p><AuditVerificationForm itemId={item._id.toString()} assetId={item.assetId.toString()} initialLocation={asset?.location ?? ""} successPath="/department-head" /></article>;
         })}
       </section>
     </main>

@@ -28,7 +28,7 @@ export default async function TransfersPage({
   const userById = new Map(users.map((user) => [user._id.toString(), user]));
   const membershipById = new Map(memberships.map((membership) => [membership._id.toString(), membership]));
   const assetById = new Map(assets.map((asset) => [asset._id.toString(), asset]));
-  const tabs = ["All", "Pending", "Approved", "Rejected", "Completed"];
+  const tabs = ["All", "Pending", "Department Head Approved", "Asset Manager Approved", "Rejected", "Completed"];
   return (
     <main className="workspace-page">
       <ToastFeedback success={params.success} error={params.error} />
@@ -47,8 +47,8 @@ export default async function TransfersPage({
                 <strong>{transfer.status}</strong>
               </div>
               <dl className="mt-4 grid gap-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4"><div><dt className="text-[var(--color-muted)]">Current holder</dt><dd>{currentUser?.name ?? currentUser?.email ?? "Department"}</dd></div><div><dt className="text-[var(--color-muted)]">Requested recipient</dt><dd>{requestedUser?.name ?? requestedUser?.email ?? "—"}</dd></div><div><dt className="text-[var(--color-muted)]">From department</dt><dd>{transfer.fromDepartmentId?.toString() ?? "—"}</dd></div><div><dt className="text-[var(--color-muted)]">To department</dt><dd>{transfer.toDepartmentId?.toString() ?? "—"}</dd></div></dl>
-              {transfer.status === "Pending" && <div className="mt-5 grid gap-3 md:grid-cols-2"><form action={approveTransferRequest} className="grid gap-2"><input type="hidden" name="transferId" value={transfer._id.toString()} /><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-9 rounded-[8px] bg-[var(--color-board)] px-3 font-semibold text-[var(--color-board-type)]">Approve</button></form><form action={rejectTransferRequest} className="grid gap-2"><input type="hidden" name="transferId" value={transfer._id.toString()} /><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-9 rounded-[8px] border px-3">Reject</button></form></div>}
-              {transfer.status === "Approved" && <form action={completeTransferRequest} className="mt-5"><input type="hidden" name="transferId" value={transfer._id.toString()} /><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)]">Complete transfer</button></form>}
+              {["Pending", "Department Head Approved"].includes(transfer.status) && <div className="mt-5 grid gap-3 md:grid-cols-2"><form action={approveTransferRequest} className="grid gap-2"><input type="hidden" name="transferId" value={transfer._id.toString()} /><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-9 rounded-[8px] bg-[var(--color-board)] px-3 font-semibold text-[var(--color-board-type)]">{transfer.status === "Department Head Approved" ? "Asset Manager approve" : "Approve"}</button></form><form action={rejectTransferRequest} className="grid gap-2"><input type="hidden" name="transferId" value={transfer._id.toString()} /><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-9 rounded-[8px] border px-3">Reject</button></form></div>}
+              {transfer.status === "Asset Manager Approved" && <form action={completeTransferRequest} className="mt-5"><input type="hidden" name="transferId" value={transfer._id.toString()} /><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)]">Complete transfer</button></form>}
             </article>
           );
         })}
