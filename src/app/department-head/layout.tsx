@@ -13,6 +13,10 @@ export default async function DepartmentHeadLayout({ children }: { children: Rea
   return (
     <AppShell role="Department Head" organizationName={organization?.name ?? "Organization"} userName={user.name ?? "User"} links={[
       { label: "Overview", href: "/department-head" },
+      { label: "Department assets", href: "/department-head/assets" },
+      { label: "Allocation requests", href: "/department-head/requests" },
+      { label: "Transfer requests", href: "/department-head/transfers" },
+      { label: "Resource booking", href: "/department-head/bookings" },
     ]}>
       {children}
     </AppShell>

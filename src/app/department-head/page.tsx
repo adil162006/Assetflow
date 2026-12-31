@@ -1,73 +1,53 @@
-import { requireOrganizationMembership } from "@/auth/permissions";
+import Link from "next/link";
+import { requireRole } from "@/auth/permissions";
 import { Organization } from "@/models/Organization";
-import { AssetTransferRequest } from "@/models/AssetTransferRequest";
+import { Department } from "@/models/Department";
 import { Asset } from "@/models/Asset";
-import { Membership } from "@/models/Membership";
-import { User } from "@/models/User";
-import { AssetAuditItem } from "@/models/AssetAuditItem";
-import { AssetAuditCycle } from "@/models/AssetAuditCycle";
+import { AssetAllocation } from "@/models/AssetAllocation";
+import { AssetAllocationRequest } from "@/models/AssetAllocationRequest";
+import { AssetTransferRequest } from "@/models/AssetTransferRequest";
+import { ResourceBooking } from "@/models/ResourceBooking";
+import { ActivityLog } from "@/models/ActivityLog";
 import { ToastFeedback } from "@/components/ToastFeedback";
-import { approveTransferRequest, rejectTransferRequest } from "@/app/asset-manager/actions";
-import { AuditVerificationForm } from "@/components/asset-manager/AuditVerificationForm";
+import { syncResourceBookingStatuses } from "@/services/resource-booking.service";
 
 export const instant = false;
-
-export default async function DepartmentHeadPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ success?: string; error?: string }>;
-}) {
-  const { membership } = await requireOrganizationMembership();
-  if (membership.role !== "DEPARTMENT_HEAD") return <main className="workspace-page">Department Head access required.</main>;
+const card = "rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-5 [box-shadow:var(--cast-stock)]";
+export default async function DepartmentHeadPage({ searchParams }: { searchParams: Promise<{ success?: string; error?: string }> }) {
+  const { membership } = await requireRole("DEPARTMENT_HEAD");
+  if (!membership.departmentId) return <main className="workspace-page">Department assignment required.</main>;
   const feedback = await searchParams;
-  const organization = await Organization.findById(membership.organizationId).lean();
-  const [transfers, memberships, assets, auditItems] = await Promise.all([
-    AssetTransferRequest.find({
-      organizationId: membership.organizationId,
-      status: "Pending",
-      toDepartmentId: membership.departmentId,
-    }).sort({ createdAt: -1 }).lean(),
-    Membership.find({ organizationId: membership.organizationId }).lean(),
-    Asset.find({ organizationId: membership.organizationId }).lean(),
-    AssetAuditItem.find({
-      organizationId: membership.organizationId,
-      auditorId: membership._id,
-      verificationStatus: "Pending",
-    }).lean(),
+  const org = membership.organizationId;
+  const dept = membership.departmentId;
+  const now = new Date();
+  await syncResourceBookingStatuses(org, dept);
+  const [organization, department, total, available, maintenance, pendingAllocations, pendingTransfers, activeBookings, upcomingBookingCount, upcomingBookings, overdue, requests, transfers, bookings, scopedAssets] = await Promise.all([
+    Organization.findById(org).lean(), Department.findOne({ _id: dept, organizationId: org, status: "ACTIVE" }).lean(),
+    Asset.countDocuments({ organizationId: org, departmentId: dept, status: "Allocated" }),
+    Asset.countDocuments({ organizationId: org, departmentId: dept, status: "Available" }),
+    Asset.countDocuments({ organizationId: org, departmentId: dept, status: "Under Maintenance" }),
+    AssetAllocationRequest.countDocuments({ organizationId: org, departmentId: dept, status: "Pending" }),
+    AssetTransferRequest.countDocuments({ organizationId: org, toDepartmentId: dept, status: "Pending" }),
+    ResourceBooking.countDocuments({ organizationId: org, departmentId: dept, status: "Ongoing" }),
+    ResourceBooking.countDocuments({ organizationId: org, departmentId: dept, status: "Upcoming", startAt: { $gte: now } }),
+    ResourceBooking.find({ organizationId: org, departmentId: dept, status: "Upcoming", startAt: { $gte: now } }).sort({ startAt: 1 }).limit(5).lean(),
+    AssetAllocation.countDocuments({ organizationId: org, departmentId: dept, status: "Overdue" }),
+    AssetAllocationRequest.find({ organizationId: org, departmentId: dept, status: "Pending" }).sort({ createdAt: -1 }).limit(5).lean(),
+    AssetTransferRequest.find({ organizationId: org, toDepartmentId: dept, status: "Pending" }).sort({ createdAt: -1 }).limit(5).lean(),
+    ResourceBooking.find({ organizationId: org, departmentId: dept, status: { $in: ["Upcoming", "Ongoing"] } }).sort({ startAt: 1 }).limit(5).lean(),
+    Asset.find({ organizationId: org, departmentId: dept }).select("_id").lean(),
   ]);
-  const auditCycles = await AssetAuditCycle.find({
-    organizationId: membership.organizationId,
-    _id: { $in: auditItems.map((item) => item.auditCycleId) },
-    status: "In Progress",
-  }).lean();
-  const auditItemsInProgress = auditItems.filter((item) =>
-    auditCycles.some((cycle) => cycle._id.toString() === item.auditCycleId.toString())
-  );
-  const auditAssets = await Asset.find({
-    organizationId: membership.organizationId,
-    _id: { $in: auditItemsInProgress.map((item) => item.assetId) },
-  }).lean();
-  const users = await User.find({ _id: { $in: memberships.map((item) => item.userId) } }).lean();
-  const userById = new Map(users.map((user) => [user._id.toString(), user]));
-  const membershipById = new Map(memberships.map((item) => [item._id.toString(), item]));
-  const assetById = new Map(assets.map((asset) => [asset._id.toString(), asset]));
-  return (
-    <main className="workspace-page">
-      <ToastFeedback success={feedback.success} error={feedback.error} />
-      <header className="workspace-heading"><p>{organization?.name ?? "Organization"}</p><h1>Department Transfer Approvals</h1><span>Approve or reject transfer requests entering your department.</span></header>
-      <section className="grid gap-4">{transfers.length === 0 ? <p className="rounded border p-8 text-center text-[var(--color-muted)]">No pending transfers for your department.</p> : transfers.map((transfer) => {
-        const requested = membershipById.get(transfer.requestedTo.toString());
-        const requestedUser = requested ? userById.get(requested.userId.toString()) : null;
-        return <article key={transfer._id.toString()} className="rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-5 [box-shadow:var(--cast-stock)]"><h2 className="text-xl">{assetById.get(transfer.assetId.toString())?.assetTag ?? "Asset"} · {assetById.get(transfer.assetId.toString())?.name ?? "Unknown"}</h2><p className="mt-2 text-[13px]">{transfer.reason}</p><p className="mt-2 text-[13px] text-[var(--color-muted)]">Requested recipient: {requestedUser?.name ?? requestedUser?.email ?? "Member"}</p><div className="mt-5 grid gap-3 md:grid-cols-2"><form action={approveTransferRequest} className="grid gap-2"><input type="hidden" name="transferId" value={transfer._id.toString()} /><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-9 rounded-[8px] bg-[var(--color-board)] px-3 font-semibold text-[var(--color-board-type)]">Approve</button></form><form action={rejectTransferRequest} className="grid gap-2"><input type="hidden" name="transferId" value={transfer._id.toString()} /><label className="grid gap-1 text-[12px]">Review notes<textarea className="min-h-16 rounded border px-2 py-1" name="reviewNotes" /></label><button className="h-9 rounded-[8px] border px-3">Reject</button></form></div></article>;
-      })}</section>
-      <section className="mt-6 rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-6 [box-shadow:var(--cast-stock)]">
-        <h2 className="mb-5 text-2xl">Assigned audit verification</h2>
-        {auditItemsInProgress.length === 0 ? <p className="text-[13px] text-[var(--color-muted)]">No active audit items assigned to you.</p> : auditItemsInProgress.map((item) => {
-          const asset = auditAssets.find((entry) => entry._id.toString() === item.assetId.toString());
-          const cycle = auditCycles.find((entry) => entry._id.toString() === item.auditCycleId.toString());
-          return <article key={item._id.toString()} className="border-t py-5"><h3 className="text-lg">{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</h3><p className="mb-3 text-[13px] text-[var(--color-muted)]">{cycle?.name ?? "Audit"}</p><AuditVerificationForm itemId={item._id.toString()} assetId={item.assetId.toString()} initialLocation={asset?.location ?? ""} successPath="/department-head" /></article>;
-        })}
-      </section>
-    </main>
-  );
+  const assetIds = [...requests.map((r) => r.assetId), ...transfers.map((r) => r.assetId), ...scopedAssets.map((a) => a._id)];
+  const activity = await ActivityLog.find({ organizationId: org, assetId: { $in: scopedAssets.map((a) => a._id) } }).sort({ createdAt: -1 }).limit(6).lean();
+  const assets = await Asset.find({ organizationId: org, _id: { $in: assetIds } }).select("assetTag name").lean();
+  const assetName = new Map(assets.map((a) => [a._id.toString(), `${a.assetTag} · ${a.name}`]));
+  return <main className="workspace-page"><ToastFeedback success={feedback.success} error={feedback.error} />
+    <header className="workspace-heading"><p>{organization?.name ?? "Organization"} · {department?.name ?? "Department"}</p><h1>Department Overview</h1><span>Assets, approvals and shared resource bookings for your department.</span></header>
+    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[["Allocated assets", total], ["Available assets", available], ["Under maintenance", maintenance], ["Overdue returns", overdue], ["Allocation approvals", pendingAllocations], ["Transfer approvals", pendingTransfers], ["Active bookings", activeBookings], ["Upcoming bookings", upcomingBookingCount]].map(([label, value]) => <article key={String(label)} className={card}><p className="text-sm text-[var(--color-muted)]">{label}</p><strong className="mt-2 block text-3xl">{value}</strong></article>)}</section>
+    <nav className="my-6 flex flex-wrap gap-2">{[["Department assets", "/department-head/assets"], ["Allocation requests", "/department-head/requests"], ["Transfer requests", "/department-head/transfers"], ["Resource booking", "/department-head/bookings"]].map(([label, href]) => <Link key={href} className="rounded border px-4 py-2" href={href}>{label}</Link>)}</nav>
+    <div className="grid gap-5 lg:grid-cols-2"><section className={card}><h2 className="mb-4 text-xl">Pending approvals</h2>{requests.length + transfers.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No requests need review.</p> : <ul className="grid gap-3">{requests.map((r) => <li key={r._id.toString()}><Link href="/department-head/requests">Allocation · {assetName.get(r.assetId.toString()) ?? "Asset"} · {r.createdAt.toLocaleDateString()}</Link></li>)}{transfers.map((r) => <li key={r._id.toString()}><Link href="/department-head/transfers">Transfer · {assetName.get(r.assetId.toString()) ?? "Asset"} · {r.createdAt.toLocaleDateString()}</Link></li>)}</ul>}</section>
+      <section className={card}><h2 className="mb-4 text-xl">Upcoming bookings</h2>{upcomingBookings.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No upcoming bookings.</p> : upcomingBookings.map((b) => <p className="border-t py-2" key={b._id.toString()}>{b.startAt.toLocaleString()} – {b.endAt.toLocaleTimeString()} · {b.purpose}</p>)}</section>
+      <section className={card}><h2 className="mb-4 text-xl">Recent department activity</h2>{activity.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No recent activity.</p> : activity.map((a) => <p className="border-t py-2" key={a._id.toString()}>{a.description} · {a.createdAt.toLocaleDateString()}</p>)}</section>
+      <section className={card}><h2 className="mb-4 text-xl">Current bookings</h2>{bookings.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No active or upcoming bookings.</p> : bookings.map((b) => <p className="border-t py-2" key={b._id.toString()}>{b.status} · {b.startAt.toLocaleString()} · {b.purpose}</p>)}</section></div>
+  </main>;
 }

@@ -26,6 +26,13 @@ const attachmentSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const bookingWindowSchema = new mongoose.Schema({
+  bookingId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  startAt: { type: Date, required: true },
+  endAt: { type: Date, required: true },
+  status: { type: String, enum: ["Active", "Cancelled", "Completed"], default: "Active" },
+}, { _id: false });
+
 const assetSchema = new mongoose.Schema(
   {
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
@@ -51,6 +58,7 @@ const assetSchema = new mongoose.Schema(
       index: true,
     },
     isSharedBookable: { type: Boolean, default: false },
+    bookingWindows: { type: [bookingWindowSchema], default: [] },
     images: { type: [attachmentSchema], default: [] },
     documents: { type: [attachmentSchema], default: [] },
     customFields: { type: mongoose.Schema.Types.Mixed, default: {} },

@@ -4,8 +4,10 @@ import { AssetAllocation } from "@/models/AssetAllocation";
 import { Department } from "@/models/Department";
 import { Membership } from "@/models/Membership";
 import { User } from "@/models/User";
-import { ToastFeedback } from "@/components/ToastFeedback";
 import { allocateAsset } from "../actions";
+import { AssetAllocationRequest } from "@/models/AssetAllocationRequest";
+import { approveAllocationRequestAsAssetManager } from "@/app/department-head/actions";
+import { ToastFeedback } from "@/components/ToastFeedback";
 
 export const instant = false;
 
@@ -16,20 +18,26 @@ export default async function AllocationsPage({
 }) {
   const { organization } = await requireAssetManagerOrganization();
   const feedback = await searchParams;
-  const [availableAssets, memberships, departments, recentAllocations] = await Promise.all([
+  const [availableAssets, memberships, departments, recentAllocations, approvedRequests] = await Promise.all([
     Asset.find({ organizationId: organization._id, status: "Available" }).sort({ assetTag: 1 }).lean(),
     Membership.find({ organizationId: organization._id, status: "ACTIVE" }).sort({ role: 1 }).lean(),
     Department.find({ organizationId: organization._id, status: "ACTIVE" }).sort({ name: 1 }).lean(),
     AssetAllocation.find({ organizationId: organization._id }).sort({ allocationDate: -1 }).limit(30).lean(),
+    AssetAllocationRequest.find({ organizationId: organization._id, status: "Department Head Approved" }).sort({ createdAt: -1 }).limit(50).lean(),
   ]);
-  const users = await User.find({ _id: { $in: memberships.map((membership) => membership.userId) } }).lean();
-  const userById = new Map(users.map((user) => [user._id.toString(), user]));
+  const requestMemberships = await Membership.find({ organizationId: organization._id, _id: { $in: approvedRequests.map((r) => r.requestedBy) } }).lean();
+  const users = await User.find({ _id: { $in: [...memberships, ...requestMemberships].map((membership) => membership.userId) } }).lean();
   const assetIds = recentAllocations.map((allocation) => allocation.assetId);
   const assets = await Asset.find({ organizationId: organization._id, _id: { $in: assetIds } }).lean();
   const assetById = new Map(assets.map((asset) => [asset._id.toString(), asset]));
+  const requestAssets = await Asset.find({ organizationId: organization._id, _id: { $in: approvedRequests.map((r) => r.assetId) } }).lean();
+  const requestAssetById = new Map(requestAssets.map((asset) => [asset._id.toString(), asset]));
+  const requestMemberById = new Map(requestMemberships.map((member) => [member._id.toString(), member]));
+  const userById = new Map(users.map((user) => [user._id.toString(), user]));
   return (
     <main className="workspace-page">
       <ToastFeedback success={feedback.success} error={feedback.error} />
+      <section className="mb-6 rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-6 [box-shadow:var(--cast-stock)]"><h2 className="mb-4 text-2xl">Department approved requests</h2>{approvedRequests.length === 0 ? <p className="text-[13px] text-[var(--color-muted)]">No Department Head approvals are waiting.</p> : <div className="grid gap-3">{approvedRequests.map((request) => { const asset = requestAssetById.get(request.assetId.toString()); const requester = requestMemberById.get(request.requestedBy.toString()); const person = requester ? userById.get(requester.userId.toString()) : null; return <article className="grid gap-3 border-t py-3 sm:grid-cols-[1fr_auto]" key={request._id.toString()}><div><strong>{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unavailable"}</strong><p className="text-sm">Requested by {person?.name ?? person?.email ?? "Employee"} · {request.reason || "No reason provided"}</p><p className="text-xs text-[var(--color-muted)]">Expected return {request.expectedReturnDate?.toLocaleDateString() ?? "Not specified"}</p></div><form action={approveAllocationRequestAsAssetManager}><input type="hidden" name="requestId" value={request._id.toString()} /><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)]">Complete allocation</button></form></article>; })}</div>}</section>
       <header className="workspace-heading"><p>{organization.name}</p><h1>Asset Allocation</h1><span>Allocate available assets atomically to employees or departments.</span></header>
       <section className="mb-6 rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-6 [box-shadow:var(--cast-stock)]">
         <h2 className="mb-5 text-2xl">Allocate asset</h2>

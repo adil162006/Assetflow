@@ -8,7 +8,7 @@ import { AssetAuditItem } from "@/models/AssetAuditItem";
 import { AssetAuditCycle } from "@/models/AssetAuditCycle";
 import { ToastFeedback } from "@/components/ToastFeedback";
 import { AttachmentGallery } from "@/components/asset-manager/AttachmentGallery";
-import { createTransferRequest, requestAssetReturn } from "./actions";
+import { createTransferRequest, requestAssetReturn, requestDepartmentAssetAllocation } from "./actions";
 import { MaintenanceRequestForm } from "@/components/asset-manager/MaintenanceRequestForm";
 import { AuditVerificationForm } from "@/components/asset-manager/AuditVerificationForm";
 
@@ -60,6 +60,7 @@ export default async function EmployeePage({
   const userById = new Map(users.map((item) => [item._id.toString(), item]));
   const allocatedAssetIds = allocations.map((allocation) => allocation.assetId);
   const allocatedAssets = assets.filter((asset) => allocatedAssetIds.some((id) => id.toString() === asset._id.toString()));
+  const requestableAssets = assets.filter((asset) => asset.departmentId?.toString() === membership.departmentId?.toString() && asset.status === "Available" && !asset.isSharedBookable);
   return (
     <main className="workspace-page">
       <ToastFeedback success={feedback.success} error={feedback.error} />
@@ -69,6 +70,7 @@ export default async function EmployeePage({
         return <article key={allocation._id.toString()} className="grid gap-3 border-t py-4 md:grid-cols-[1fr_auto]"><div><strong>{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</strong><span className="block text-[13px] text-[var(--color-muted)]">{allocation.status} · expected {allocation.expectedReturnDate?.toLocaleDateString() ?? "—"} · return request {allocation.returnRequestStatus}</span></div>{allocation.returnRequestStatus === "None" && <form action={requestAssetReturn}><input type="hidden" name="allocationId" value={allocation._id.toString()} /><button className="h-9 rounded-[8px] border px-3">Request return</button></form>}</article>;
       })}</div>}</section>
       <div className="grid gap-6 xl:grid-cols-2">
+        {membership.departmentId && <section className="rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-6 [box-shadow:var(--cast-stock)]"><h2 className="mb-5 text-xl">Request a department asset</h2>{requestableAssets.length === 0 ? <p className="text-[13px] text-[var(--color-muted)]">No available department assets to request.</p> : <form action={requestDepartmentAssetAllocation} className="grid gap-3"><label className="grid gap-1 text-[12px]">Available asset<select className="h-10 rounded border px-2" name="assetId" required>{requestableAssets.map((asset) => <option key={asset._id.toString()} value={asset._id.toString()}>{asset.assetTag} · {asset.name}</option>)}</select></label><label className="grid gap-1 text-[12px]">Expected return date<input className="h-10 rounded border px-2" type="date" name="expectedReturnDate" /></label><label className="grid gap-1 text-[12px]">Reason<textarea className="min-h-16 rounded border p-2" name="reason" /></label><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)]">Send to Department Head</button></form>}</section>}
         <section className="rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-6 [box-shadow:var(--cast-stock)]"><h2 className="mb-5 text-xl">Request asset transfer</h2><form action={createTransferRequest} className="grid gap-3"><label className="grid gap-1 text-[12px]">Allocated asset<select className="h-10 rounded border px-2" name="assetId" required><option value="">Select asset</option>{allocatedAssets.map((asset) => <option key={asset._id.toString()} value={asset._id.toString()}>{asset.assetTag} · {asset.name}</option>)}</select></label><label className="grid gap-1 text-[12px]">Requested recipient<select className="h-10 rounded border px-2" name="requestedToId" required><option value="">Select recipient</option>{memberships.filter((recipient) => recipient._id.toString() !== membership._id.toString()).map((recipient) => <option key={recipient._id.toString()} value={recipient._id.toString()}>{userById.get(recipient.userId.toString())?.name ?? "Member"} · {recipient.role}</option>)}</select></label><label className="grid gap-1 text-[12px]">Reason<textarea className="min-h-20 rounded border px-2 py-1" name="reason" required /></label><button className="h-10 rounded-[8px] bg-[var(--color-board)] px-4 font-semibold text-[var(--color-board-type)]">Submit transfer request</button></form></section>
         <section className="rounded-[8px] border border-[var(--color-rule)] bg-[var(--color-cotton)] p-6 [box-shadow:var(--cast-stock)]"><h2 className="mb-5 text-xl">Raise maintenance request</h2><MaintenanceRequestForm assets={assets.map((asset) => ({ _id: asset._id.toString(), assetTag: asset.assetTag, name: asset.name }))} /></section>
       </div>

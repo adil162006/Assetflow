@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireOrganizationMembership } from "@/auth/permissions";
 import { Asset } from "@/models/Asset";
 import { AssetAllocation } from "@/models/AssetAllocation";
+import { AssetAllocationRequest } from "@/models/AssetAllocationRequest";
 import { AssetTransferRequest } from "@/models/AssetTransferRequest";
 import { MaintenanceRequest, type MaintenanceRequestDocument } from "@/models/MaintenanceRequest";
 import { Membership } from "@/models/Membership";
@@ -54,6 +55,24 @@ async function notifyAssetManagers(
     entityType,
     entityId,
   })));
+}
+
+export async function requestDepartmentAssetAllocation(formData: FormData) {
+  const { user, membership } = await requireEmployeeActor();
+  if (!membership.departmentId) feedback("/employee", { error: "A department assignment is required" });
+  const assetId = String(formData.get("assetId") ?? "");
+  if (!mongoose.isValidObjectId(assetId)) feedback("/employee", { error: "Select a valid asset" });
+  try {
+    const asset = await Asset.findOne({ _id: assetId, organizationId: membership.organizationId, departmentId: membership.departmentId, status: "Available", isSharedBookable: false }).lean();
+    if (!asset) throw new Error("Asset is not available to your department");
+    const reason = String(formData.get("reason") ?? "").trim();
+    const expected = String(formData.get("expectedReturnDate") ?? "");
+    const expectedReturnDate = expected ? new Date(`${expected}T00:00:00`) : null;
+    if (expected && (!expectedReturnDate || Number.isNaN(expectedReturnDate.getTime()))) throw new Error("Invalid expected return date");
+    const request = await AssetAllocationRequest.create({ organizationId: membership.organizationId, departmentId: membership.departmentId, assetId: asset._id, requestedBy: membership._id, reason, expectedReturnDate, status: "Pending" });
+    await createActivityLog({ organizationId: membership.organizationId, actorId: user.id, actorMembershipId: membership._id, assetId: asset._id, action: "ALLOCATION_REQUESTED", entityType: "AssetAllocationRequest", entityId: request._id, description: "Requested a department asset allocation.", newState: { status: "Pending" } });
+    feedback("/employee", { success: "Allocation request submitted to your Department Head" });
+  } catch (error) { if (isNextRedirect(error)) throw error; feedback("/employee", { error: error instanceof Error ? error.message : "Unable to request allocation" }); }
 }
 
 export async function createTransferRequest(formData: FormData) {

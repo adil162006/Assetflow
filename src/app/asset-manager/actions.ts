@@ -635,6 +635,29 @@ export async function approveTransferRequest(formData: FormData) {
       ) {
         redirect("/unauthorized");
       }
+      const recipient = await Membership.findOne({
+        _id: transfer.requestedTo,
+        organizationId: membership.organizationId,
+        departmentId: transfer.toDepartmentId,
+        status: "ACTIVE",
+      }).lean();
+      const currentAsset = await Asset.findOne({
+        _id: transfer.assetId,
+        organizationId: membership.organizationId,
+        departmentId: transfer.fromDepartmentId,
+        status: "Allocated",
+        assignedTo: transfer.currentHolderId ?? null,
+      }).lean();
+      const activeAllocation = await AssetAllocation.exists({
+        organizationId: membership.organizationId,
+        assetId: transfer.assetId,
+        departmentId: transfer.fromDepartmentId,
+        employeeId: transfer.currentHolderId ?? null,
+        status: { $in: ["Active", "Overdue"] },
+      });
+      if (!recipient || !currentAsset || !activeAllocation) {
+        throw new Error("The recipient or current allocation changed. Ask the Asset Manager to review this transfer.");
+      }
       if (!canTransitionTransfer(transfer.status as "Pending", "Department Head Approved")) {
         throw new Error("Invalid transfer transition");
       }
@@ -711,7 +734,7 @@ export async function approveTransferRequest(formData: FormData) {
         entityId: transfer._id,
       }] : []),
     ]);
-    feedback("/asset-manager/transfers", {
+    feedback(membership.role === "DEPARTMENT_HEAD" ? "/department-head/transfers" : "/asset-manager/transfers", {
       success: membership.role === "DEPARTMENT_HEAD"
         ? "Department Head approval recorded"
         : "Transfer approved",
@@ -765,7 +788,7 @@ export async function rejectTransferRequest(formData: FormData) {
       previousState: { status: "Pending" },
       newState: { status: "Rejected" },
     });
-    feedback("/asset-manager/transfers", { success: "Transfer rejected" });
+    feedback(membership.role === "DEPARTMENT_HEAD" ? "/department-head/transfers" : "/asset-manager/transfers", { success: "Transfer rejected" });
   } catch (error) {
     if (isNextRedirect(error)) throw error;
     feedback("/asset-manager/transfers", { error: error instanceof Error ? error.message : "Unable to reject transfer" });
