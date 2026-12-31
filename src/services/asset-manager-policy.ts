@@ -64,6 +64,25 @@ export function isAssetEligibleForAllocation(status: string) {
   return status === "Available";
 }
 
+export function canRequestAssetTransfer(input: {
+  role: string;
+  requesterMembershipId: string;
+  requesterDepartmentId: string | null;
+  currentHolderId: string | null;
+  assetDepartmentId: string | null;
+}) {
+  if (input.currentHolderId === input.requesterMembershipId) return true;
+  return input.role === "DEPARTMENT_HEAD" &&
+    input.requesterDepartmentId !== null &&
+    input.requesterDepartmentId === input.assetDepartmentId;
+}
+
+export const maintenanceApprovalAssetStatuses = ["Available", "Allocated", "Reserved"] as const;
+
+export function canApproveMaintenanceForAsset(status: string) {
+  return (maintenanceApprovalAssetStatuses as readonly string[]).includes(status);
+}
+
 const assetLifecycleTransitions: Record<string, string[]> = {
   Available: ["Lost", "Retired", "Disposed"],
   Allocated: ["Lost"],

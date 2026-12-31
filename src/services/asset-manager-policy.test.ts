@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildAssetTag,
+  canApproveMaintenanceForAsset,
+  canRequestAssetTransfer,
   canTransitionAudit,
   canTransitionAssetLifecycle,
   canTransitionMaintenance,
@@ -12,6 +14,27 @@ describe("asset manager policy", () => {
   test("generates zero-padded organization asset tags", () => {
     expect(buildAssetTag(1)).toBe("AF-0001");
     expect(buildAssetTag(12345)).toBe("AF-12345");
+  });
+
+  test("restricts transfer requests to the holder or the asset's department head", () => {
+    const base = {
+      role: "EMPLOYEE",
+      requesterMembershipId: "employee-a",
+      requesterDepartmentId: "dept-a",
+      currentHolderId: "employee-b",
+      assetDepartmentId: "dept-a",
+    };
+    expect(canRequestAssetTransfer(base)).toBe(false);
+    expect(canRequestAssetTransfer({ ...base, role: "DEPARTMENT_HEAD" })).toBe(true);
+    expect(canRequestAssetTransfer({ ...base, role: "DEPARTMENT_HEAD", requesterDepartmentId: "dept-b" })).toBe(false);
+    expect(canRequestAssetTransfer({ ...base, currentHolderId: "employee-a" })).toBe(true);
+  });
+
+  test("prevents approving a second unresolved maintenance request for an asset already under maintenance", () => {
+    expect(canApproveMaintenanceForAsset("Available")).toBe(true);
+    expect(canApproveMaintenanceForAsset("Allocated")).toBe(true);
+    expect(canApproveMaintenanceForAsset("Under Maintenance")).toBe(false);
+    expect(canApproveMaintenanceForAsset("Retired")).toBe(false);
   });
 
   test("allows only valid maintenance transitions", () => {

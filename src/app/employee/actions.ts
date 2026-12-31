@@ -10,6 +10,7 @@ import { MaintenanceRequest, type MaintenanceRequestDocument } from "@/models/Ma
 import { Membership } from "@/models/Membership";
 import { createActivityLog } from "@/services/activity-log.service";
 import { createNotifications } from "@/services/notification.service";
+import { canRequestAssetTransfer } from "@/services/asset-manager-policy";
 import {
   getCloudinaryResourceMetadata,
   isPublicIdInAssetFolder,
@@ -74,6 +75,13 @@ export async function createTransferRequest(formData: FormData) {
       departmentId: mongoose.Types.ObjectId | null;
     } | null;
     if (!asset) throw new Error("Allocated asset not found");
+    if (!canRequestAssetTransfer({
+      role: membership.role,
+      requesterMembershipId: membership._id.toString(),
+      requesterDepartmentId: membership.departmentId?.toString() ?? null,
+      currentHolderId: asset.assignedTo?.toString() ?? null,
+      assetDepartmentId: asset.departmentId?.toString() ?? null,
+    })) throw new Error("You can only request a transfer for an asset held by you or assigned to your department");
     const requestedTo = await Membership.findOne({
       _id: new mongoose.Types.ObjectId(requestedToId),
       organizationId: membership.organizationId,

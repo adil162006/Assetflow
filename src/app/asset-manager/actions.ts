@@ -29,6 +29,7 @@ import {
   canTransitionAudit,
   canTransitionMaintenance,
   canTransitionTransfer,
+  maintenanceApprovalAssetStatuses,
   isAssetEligibleForAllocation,
 } from "@/services/asset-manager-policy";
 import {
@@ -117,7 +118,10 @@ export async function createAsset(formData: FormData) {
       _id: new mongoose.Types.ObjectId(categoryId),
       organizationId: organization._id,
       isActive: true,
-    }).lean() as { _id: mongoose.Types.ObjectId } | null;
+    }).lean() as {
+      _id: mongoose.Types.ObjectId;
+      customFields: Array<{ key: string; label: string; type: "TEXT" | "NUMBER" | "DATE" | "BOOLEAN" | "SELECT"; required?: boolean; options?: string[]; defaultValue?: unknown }>;
+    } | null;
     if (!category) throw new Error("Category does not belong to this organization");
     const departmentIdRaw = String(formData.get("departmentId") ?? "");
     let departmentId: mongoose.Types.ObjectId | null = null;
@@ -944,32 +948,105 @@ export async function approveAssetReturn(formData: FormData) {
     if (Number.isNaN(actualReturnDate.getTime())) throw new Error("Invalid return date");
     const asset = await Asset.findOne({ _id: allocation.assetId, organizationId: organization._id });
     if (!asset) throw new Error("Asset not found");
-    allocation.status = "Returned";
-    allocation.actualReturnDate = actualReturnDate;
-    allocation.returnCondition = condition as typeof allocation.returnCondition;
-    allocation.returnNotes = String(formData.get("returnNotes") ?? "").trim();
-    allocation.returnedBy = allocation.returnRequestedBy ?? new mongoose.Types.ObjectId(user.id);
-    allocation.approvedBy = new mongoose.Types.ObjectId(user.id);
-    allocation.returnRequestStatus = "Approved";
-    await allocation.save();
+    const otherActiveAllocation = await AssetAllocation.exists({
+      organizationId: organization._id,
+      assetId: asset._id,
+      _id: { $ne: allocation._id },
+      status: { $in: ["Active", "Overdue"] },
+    });
+    const unresolvedMaintenance = await MaintenanceRequest.exists({
+      organizationId: organization._id,
+      assetId: asset._id,
+      status: { $in: ["Pending", "Approved", "Technician Assigned", "In Progress"] },
+    });
     const previousStatus = asset.status;
-    asset.condition = condition as typeof asset.condition;
-    asset.assignedTo = null;
-    if (condition === "Damaged") {
-      asset.status = "Under Maintenance";
-      await MaintenanceRequest.create({
+    const previousAssignedTo = asset.assignedTo ?? null;
+    const approvedBy = new mongoose.Types.ObjectId(user.id);
+    const returnNotes = String(formData.get("returnNotes") ?? "").trim();
+    const returnedAllocation = await AssetAllocation.findOneAndUpdate(
+      {
+        _id: allocation._id,
         organizationId: organization._id,
-        assetId: asset._id,
-        requestedBy: new mongoose.Types.ObjectId(user.id),
-        issueDescription: "Damaged asset returned during check-in",
-        priority: "High",
-        status: "Pending",
-      });
-    } else if (previousStatus === "Allocated") {
-      asset.status = "Available";
+        status: allocation.status,
+        returnRequestStatus: "Pending",
+      },
+      {
+        $set: {
+          status: "Returned",
+          actualReturnDate,
+          returnCondition: condition,
+          returnNotes,
+          returnedBy: allocation.returnRequestedBy ?? approvedBy,
+          approvedBy,
+          returnRequestStatus: "Approved",
+        },
+      },
+      { new: true }
+    );
+    if (!returnedAllocation) throw new Error("Return request was already approved");
+    let damageRequestId: mongoose.Types.ObjectId | null = null;
+    try {
+      if (condition === "Damaged") {
+        const damageRequest = await MaintenanceRequest.create({
+          organizationId: organization._id,
+          assetId: asset._id,
+          requestedBy: approvedBy,
+          issueDescription: "Damaged asset returned during check-in",
+          priority: "High",
+          status: "Pending",
+        });
+        damageRequestId = damageRequest._id;
+      }
+      const nextAssetStatus = condition === "Damaged"
+        ? "Under Maintenance"
+        : previousStatus === "Allocated"
+          ? otherActiveAllocation
+            ? "Allocated"
+            : unresolvedMaintenance
+              ? "Under Maintenance"
+              : "Available"
+          : previousStatus;
+      const updatedAsset = await Asset.findOneAndUpdate(
+        {
+          _id: asset._id,
+          organizationId: organization._id,
+          status: previousStatus,
+          assignedTo: previousAssignedTo,
+        },
+        {
+          $set: {
+            condition,
+            status: nextAssetStatus,
+            assignedTo: otherActiveAllocation ? previousAssignedTo : null,
+            updatedBy: approvedBy,
+          },
+        },
+        { new: true }
+      );
+      if (!updatedAsset) throw new Error("Asset changed while approving this return; refresh and retry");
+      asset.condition = condition as typeof asset.condition;
+      asset.status = nextAssetStatus as typeof asset.status;
+      asset.assignedTo = otherActiveAllocation ? previousAssignedTo : null;
+    } catch (error) {
+      if (damageRequestId) {
+        await MaintenanceRequest.deleteOne({ _id: damageRequestId, organizationId: organization._id, status: "Pending" });
+      }
+      await AssetAllocation.updateOne(
+        { _id: allocation._id, organizationId: organization._id, status: "Returned", returnRequestStatus: "Approved", approvedBy },
+        {
+          $set: {
+            status: allocation.status,
+            actualReturnDate: allocation.actualReturnDate,
+            returnCondition: allocation.returnCondition,
+            returnNotes: allocation.returnNotes,
+            returnedBy: allocation.returnedBy,
+            approvedBy: allocation.approvedBy,
+            returnRequestStatus: "Pending",
+          },
+        }
+      );
+      throw error;
     }
-    asset.updatedBy = new mongoose.Types.ObjectId(user.id);
-    await asset.save();
     await createActivityLog({
       organizationId: organization._id,
       assetId: asset._id,
@@ -1015,20 +1092,29 @@ export async function approveMaintenance(formData: FormData) {
     });
     if (!request) throw new Error("Pending maintenance request not found");
     if (!canTransitionMaintenance(request.status as "Pending", "Approved")) throw new Error("Invalid maintenance transition");
+    const approvedAt = new Date();
+    const claimedRequest = await MaintenanceRequest.findOneAndUpdate(
+      { _id: request._id, organizationId: organization._id, status: "Pending" },
+      { $set: { status: "Approved", approvedBy: new mongoose.Types.ObjectId(user.id), approvedAt } },
+      { new: true }
+    );
+    if (!claimedRequest) throw new Error("Maintenance request was already reviewed");
     const asset = await Asset.findOneAndUpdate(
       {
         _id: request.assetId,
         organizationId: organization._id,
-        status: { $in: ["Available", "Allocated", "Reserved", "Under Maintenance"] },
+        status: { $in: maintenanceApprovalAssetStatuses },
       },
       { $set: { status: "Under Maintenance", updatedBy: new mongoose.Types.ObjectId(user.id) } },
       { new: true }
     );
-    if (!asset) throw new Error("Asset lifecycle does not allow maintenance approval");
-    request.status = "Approved";
-    request.approvedBy = new mongoose.Types.ObjectId(user.id);
-    request.approvedAt = new Date();
-    await request.save();
+    if (!asset) {
+      await MaintenanceRequest.updateOne(
+        { _id: request._id, organizationId: organization._id, status: "Approved", approvedBy: new mongoose.Types.ObjectId(user.id) },
+        { $set: { status: "Pending", approvedBy: null, approvedAt: null } }
+      );
+      throw new Error("Asset lifecycle does not allow maintenance approval");
+    }
     await createActivityLog({
       organizationId: organization._id,
       assetId: request.assetId,
@@ -1234,14 +1320,50 @@ export async function resolveMaintenance(formData: FormData) {
       assetId: asset._id,
       status: { $in: ["Active", "Overdue"] },
     }).lean();
+    const otherMaintenance = await MaintenanceRequest.exists({
+      organizationId: organization._id,
+      assetId: asset._id,
+      _id: { $ne: request._id },
+      status: { $in: ["Pending", "Approved", "Technician Assigned", "In Progress"] },
+    });
+    const eligibleStatus = condition === "Damaged" || otherMaintenance
+      ? "Under Maintenance"
+      : activeAllocation
+        ? "Allocated"
+        : asset.status === "Reserved"
+          ? "Reserved"
+          : ["Lost", "Retired", "Disposed"].includes(asset.status)
+            ? asset.status
+            : "Available";
+    const claimedRequest = await MaintenanceRequest.findOneAndUpdate(
+      { _id: request._id, organizationId: organization._id, status: "In Progress" },
+      {
+        $set: {
+          status: "Resolved",
+          resolutionDescription: String(formData.get("resolutionDescription") ?? "").trim(),
+          resolvedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+    if (!claimedRequest) throw new Error("Maintenance request was already resolved");
+    const updatedAsset = await Asset.findOneAndUpdate(
+      { _id: asset._id, organizationId: organization._id, status: "Under Maintenance" },
+      { $set: { condition, status: eligibleStatus, updatedBy: new mongoose.Types.ObjectId(user.id) } },
+      { new: true }
+    );
+    if (!updatedAsset) {
+      await MaintenanceRequest.updateOne(
+        { _id: request._id, organizationId: organization._id, status: "Resolved" },
+        { $set: { status: "In Progress", resolvedAt: null, resolutionDescription: "" } }
+      );
+      throw new Error("Asset status changed during maintenance resolution; refresh and retry");
+    }
     request.status = "Resolved";
     request.resolutionDescription = String(formData.get("resolutionDescription") ?? "").trim();
     request.resolvedAt = new Date();
-    await request.save();
     asset.condition = condition as typeof asset.condition;
-    asset.status = condition === "Damaged" ? "Under Maintenance" : activeAllocation ? "Allocated" : "Available";
-    asset.updatedBy = new mongoose.Types.ObjectId(user.id);
-    await asset.save();
+    asset.status = eligibleStatus as typeof asset.status;
     await createActivityLog({
       organizationId: organization._id,
       assetId: asset._id,
@@ -1538,28 +1660,61 @@ export async function resolveAuditDiscrepancy(formData: FormData) {
       _id: new mongoose.Types.ObjectId(itemId),
       organizationId: organization._id,
       verificationStatus: { $in: ["Missing", "Damaged"] },
+      reviewStatus: "Pending",
     });
     if (!item) throw new Error("Discrepancy not found");
     if (!["Resolved", "Dismissed"].includes(resolution)) throw new Error("Invalid resolution");
-    item.reviewStatus = resolution as typeof item.reviewStatus;
-    item.reviewedBy = new mongoose.Types.ObjectId(user.id);
-    item.reviewNotes = String(formData.get("reviewNotes") ?? "").trim();
-    await item.save();
+    const review = await AssetAuditItem.updateOne(
+      {
+        _id: item._id,
+        organizationId: organization._id,
+        verificationStatus: item.verificationStatus,
+        reviewStatus: "Pending",
+      },
+      {
+        $set: {
+          reviewStatus: resolution,
+          reviewedBy: new mongoose.Types.ObjectId(user.id),
+          reviewNotes: String(formData.get("reviewNotes") ?? "").trim(),
+        },
+      }
+    );
+    if (review.modifiedCount !== 1) throw new Error("Discrepancy was already reviewed");
     if (resolution === "Resolved" && item.verificationStatus === "Missing") {
-      await Asset.updateOne(
-        { _id: item.assetId, organizationId: organization._id },
+      const updatedAsset = await Asset.updateOne(
+        { _id: item.assetId, organizationId: organization._id, updatedAt: { $lte: item.verifiedAt ?? item.updatedAt } },
         { $set: { status: "Lost", updatedBy: new mongoose.Types.ObjectId(user.id) } }
       );
+      if (updatedAsset.modifiedCount !== 1) {
+        await AssetAuditItem.updateOne(
+          { _id: item._id, organizationId: organization._id, reviewStatus: resolution, reviewedBy: new mongoose.Types.ObjectId(user.id) },
+          { $set: { reviewStatus: "Pending", reviewedBy: null, reviewNotes: "" } }
+        );
+        throw new Error("Asset changed after this audit observation; review its current state before resolving the discrepancy");
+      }
     }
     if (resolution === "Resolved" && item.verificationStatus === "Damaged") {
-      await MaintenanceRequest.create({
-        organizationId: organization._id,
-        assetId: item.assetId,
-        requestedBy: new mongoose.Types.ObjectId(user.id),
-        issueDescription: "Damaged asset discrepancy from audit",
-        priority: "High",
-        status: "Pending",
-      });
+      try {
+        await MaintenanceRequest.findOneAndUpdate(
+          { organizationId: organization._id, sourceAuditItemId: item._id },
+          { $setOnInsert: {
+            organizationId: organization._id,
+            assetId: item.assetId,
+            requestedBy: new mongoose.Types.ObjectId(user.id),
+            issueDescription: "Damaged asset discrepancy from audit",
+            priority: "High",
+            status: "Pending",
+            sourceAuditItemId: item._id,
+          } },
+          { upsert: true, new: true }
+        );
+      } catch (error) {
+        await AssetAuditItem.updateOne(
+          { _id: item._id, organizationId: organization._id, reviewStatus: resolution, reviewedBy: new mongoose.Types.ObjectId(user.id) },
+          { $set: { reviewStatus: "Pending", reviewedBy: null, reviewNotes: "" } }
+        );
+        throw error;
+      }
     }
     await createActivityLog({
       organizationId: organization._id,

@@ -28,6 +28,7 @@ const maintenanceRequestSchema = new mongoose.Schema(
   {
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
     assetId: { type: mongoose.Schema.Types.ObjectId, ref: "Asset", required: true, index: true },
+    sourceAuditItemId: { type: mongoose.Schema.Types.ObjectId, ref: "AssetAuditItem", default: undefined },
     requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     issueDescription: { type: String, trim: true, required: true },
     priority: {
@@ -58,6 +59,10 @@ const maintenanceRequestSchema = new mongoose.Schema(
 maintenanceRequestSchema.index({ organizationId: 1, status: 1, createdAt: -1 });
 maintenanceRequestSchema.index({ organizationId: 1, assetId: 1, createdAt: -1 });
 maintenanceRequestSchema.index({ organizationId: 1, technicianId: 1, status: 1 });
+maintenanceRequestSchema.index(
+  { organizationId: 1, sourceAuditItemId: 1 },
+  { unique: true, partialFilterExpression: { sourceAuditItemId: { $exists: true } } }
+);
 
 export type MaintenanceRequestDocument = InferSchemaType<typeof maintenanceRequestSchema> & {
   _id: mongoose.Types.ObjectId;

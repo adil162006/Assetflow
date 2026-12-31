@@ -7,6 +7,7 @@ import { User } from "@/models/User";
 import { AssetAuditItem } from "@/models/AssetAuditItem";
 import { AssetAuditCycle } from "@/models/AssetAuditCycle";
 import { ToastFeedback } from "@/components/ToastFeedback";
+import { AttachmentGallery } from "@/components/asset-manager/AttachmentGallery";
 import { createTransferRequest, requestAssetReturn } from "./actions";
 import { MaintenanceRequestForm } from "@/components/asset-manager/MaintenanceRequestForm";
 import { AuditVerificationForm } from "@/components/asset-manager/AuditVerificationForm";
@@ -76,7 +77,7 @@ export default async function EmployeePage({
         {auditItemsInProgress.length === 0 ? <p className="text-[13px] text-[var(--color-muted)]">No active audit items assigned to you.</p> : auditItemsInProgress.map((item) => {
           const asset = auditAssets.find((entry) => entry._id.toString() === item.assetId.toString());
           const cycle = auditCycles.find((entry) => entry._id.toString() === item.auditCycleId.toString());
-          return <article key={item._id.toString()} className="border-t py-5"><h3 className="text-lg">{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</h3><p className="mb-3 text-[13px] text-[var(--color-muted)]">{cycle?.name ?? "Audit"}</p><AuditVerificationForm itemId={item._id.toString()} assetId={item.assetId.toString()} initialLocation={asset?.location ?? ""} successPath="/employee" /></article>;
+          return <article key={item._id.toString()} className="border-t py-5"><h3 className="text-lg">{asset?.assetTag ?? "Asset"} · {asset?.name ?? "Unknown"}</h3><p className="mb-3 text-[13px] text-[var(--color-muted)]">{cycle?.name ?? "Audit"}</p>{item.notes && <p className="text-[13px]">{item.notes}</p>}<AttachmentGallery attachments={item.attachments.map((attachment) => ({ secureUrl: attachment.secureUrl, originalFilename: attachment.originalFilename, fileName: attachment.fileName, format: attachment.format, bytes: attachment.bytes, resourceType: attachment.resourceType, uploadedAt: attachment.uploadedAt }))} />{item.verificationStatus === "Pending" && <AuditVerificationForm itemId={item._id.toString()} assetId={item.assetId.toString()} initialLocation={asset?.location ?? ""} successPath="/employee" />}</article>;
         })}
       </section>
     </main>
